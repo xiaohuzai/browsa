@@ -1084,8 +1084,12 @@
     "description": "Sidepanel: diagram direction toggle failure toast"
   },
   "mermaidZoomHint": {
-    "message": "Diagrama: + / − para zoom, flechas para desplazar, 0 para restablecer",
+    "message": "Diagrama: + / − para zoom, flechas para desplazar tras ampliar, 0 para restablecer",
     "description": "Sidepanel: diagram keyboard zoom/pan hint (aria-label)"
+  },
+  "mermaidPanHint": {
+    "message": "Amplía para arrastrar: doble clic o Ctrl+rueda",
+    "description": "Sidepanel: toast when a diagram is drag-panned before zooming in (pan is gated to >fit)"
   },
   "mermaidExportPng": {
     "message": "Exportar PNG",
