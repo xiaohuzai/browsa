@@ -363,8 +363,9 @@ test('renderDot keeps the original error card for DOT repair cannot fix', async 
 // 门禁，而是门禁挡掉拖动时用户看到的反馈：光标只承诺真能做的手势，鼠标拖动
 // 得到一句解释而不是沉默。真 WASM 渲染 + 真 PointerEvent，断言用户可见结果。
 async function renderGatedDiagram() {
-  // toast 3.5s 才自动消失——别让上一个测试的残留混进本次计数。
-  document.querySelector('.toast-container')?.remove();
+  // 不在这里删 toast 容器做隔离：showToast 用模块级变量缓存容器，删掉后新 toast 全
+  // 挂到游离容器上、文档里数不到，「不该弹提示」的断言会永远成立（2026-12-03 评审
+  // 抓到）。残留由 drag() 按身份只数本次手势新建的 toast 来隔离。
   const el = makeDotEl('digraph { rankdir=LR; a -> b -> c; }');
   await renderDot(el);
   const [plus, minus] = el.querySelectorAll('.mermaid-btn'); // 工具条顺序：+ − ⊙ 复制 导出
@@ -375,11 +376,13 @@ function pointer(wrap, type, init) {
 }
 // 一次手势：按住 → 分四步拖开 →（让出一个宏任务，模拟真人拖动的时间跨度：
 // toast 的「点外面关闭」监听正是在这个间隙挂上的）→ 松开 → 浏览器随后合成的
-// click。返回手势结束后仍在的 toast 数（净增）——在拖动中途弹出的 toast 会被这次
-// 手势自己的 click 当成「点了外面」立刻关掉，真 Chrome 里等于没提示（2026-11-24
-// 真机复验抓到，jsdom 不会从 pointerup 合成 click）。
+// click。返回这次手势新建、且在自己的 click 之后仍留在文档里的 toast（数组）——
+// 在拖动中途弹出的 toast 会被这次手势自己的 click 当成「点了外面」立刻关掉，真
+// Chrome 里等于没提示（2026-11-24 真机复验抓到，jsdom 不会从 pointerup 合成
+// click）。按身份只数新建的：上一个测试的 toast 会被本次 click 关掉，数净增会
+// 变成负数。
 async function drag(wrap, pointerType, end = 'pointerup') {
-  const before = document.querySelectorAll('.toast').length;
+  const seen = new Set(document.querySelectorAll('.toast'));
   const at = (i) => ({ clientX: 100 + 15 * i, clientY: 100 + 8 * i });
   pointer(wrap, 'pointerdown', { pointerType, button: 0, buttons: 1, ...at(0) });
   for (let i = 1; i <= 4; i++) pointer(wrap, 'pointermove', { pointerType, buttons: 1, ...at(i) });
@@ -387,7 +390,7 @@ async function drag(wrap, pointerType, end = 'pointerup') {
   pointer(wrap, end, { pointerType, button: 0, ...at(4) });
   // 被取消的按住（原生链接拖拽）后面没有 click。
   if (end === 'pointerup') wrap.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  return document.querySelectorAll('.toast').length - before;
+  return [...document.querySelectorAll('.toast')].filter((t) => !seen.has(t));
 }
 const PAN_HINT = '放大后可拖动：双击或 Ctrl+滚轮';
 
@@ -404,28 +407,29 @@ test('gated-off pan: a mouse drag stays put and raises one info toast that outli
   const { wrap, plus, minus } = await renderGatedDiagram();
   const svg = wrap.querySelector('svg');
   const fitVB = svg.getAttribute('viewBox');
-  assert.equal(await drag(wrap, 'mouse'), 1, 'fit: one hint, still visible after the gesture\'s own click');
+  const raised = await drag(wrap, 'mouse');
+  assert.equal(raised.length, 1, 'fit: one hint, still visible after the gesture\'s own click');
   assert.equal(svg.getAttribute('viewBox'), fitVB, 'fit: the hint replaces silence, not the pan gate');
-  const toast = document.querySelector('.toast');
-  assert.ok(toast.classList.contains('toast-info'), 'an explanation, not an error');
-  assert.equal(toast.querySelector('span').textContent, PAN_HINT);
-  assert.equal(await drag(wrap, 'mouse', 'pointercancel'), 0, 'a press that is cancelled (native link drag) explains nothing');
+  assert.ok(raised[0].classList.contains('toast-info'), 'an explanation, not an error');
+  assert.equal(raised[0].querySelector('span').textContent, PAN_HINT);
+  assert.equal((await drag(wrap, 'mouse', 'pointercancel')).length, 0, 'a press that is cancelled (native link drag) explains nothing');
   plus.click(); minus.click(); minus.click(); // below fit
   const outVB = svg.getAttribute('viewBox');
-  assert.equal(await drag(wrap, 'mouse'), 1, 'below fit: the same explanation');
+  assert.equal((await drag(wrap, 'mouse')).length, 1, 'below fit: the same explanation');
   assert.equal(svg.getAttribute('viewBox'), outVB, 'below fit: still no pan');
 });
 
 test('gated-off pan: a touch drag raises no hint (it is a list scroll, not a failed pan)', async () => {
   const { wrap } = await renderGatedDiagram();
-  assert.equal(await drag(wrap, 'touch'), 0, 'touch-action: pan-y hands the gesture to the page scroller');
+  assert.equal((await drag(wrap, 'touch')).length, 0, 'touch-action: pan-y hands the gesture to the page scroller');
 });
 
 test('pan enabled: a mouse drag pans and stays silent', async () => {
   const { wrap, plus } = await renderGatedDiagram();
   const svg = wrap.querySelector('svg');
-  const fitVB = svg.getAttribute('viewBox');
   plus.click();
-  assert.equal(await drag(wrap, 'mouse'), 0, 'a drag that works needs no explanation');
-  assert.notEqual(svg.getAttribute('viewBox'), fitVB, 'zoomed in: the drag must actually pan');
+  // 基线取在放大之后：放大本身已经改了 viewBox，拿适配档的 viewBox 比等于没断言。
+  const zoomVB = svg.getAttribute('viewBox');
+  assert.equal((await drag(wrap, 'mouse')).length, 0, 'a drag that works needs no explanation');
+  assert.notEqual(svg.getAttribute('viewBox'), zoomVB, 'zoomed in: the drag must actually pan');
 });
