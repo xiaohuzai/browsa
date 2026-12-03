@@ -362,11 +362,11 @@ test('renderDot keeps the original error card for DOT repair cannot fix', async 
 // 只在 >fit(1) 时启用——整图都在视野内时平移只会把图拖偏）。这里锁的不是放开
 // 门禁，而是门禁挡掉拖动时用户看到的反馈：光标只承诺真能做的手势，鼠标拖动
 // 得到一句解释而不是沉默。真 WASM 渲染 + 真 PointerEvent，断言用户可见结果。
-async function renderGatedDiagram() {
+async function renderGatedDiagram(source = 'digraph { rankdir=LR; a -> b -> c; }') {
   // 不在这里删 toast 容器做隔离：showToast 用模块级变量缓存容器，删掉后新 toast 全
   // 挂到游离容器上、文档里数不到，「不该弹提示」的断言会永远成立（2026-12-03 评审
   // 抓到）。残留由 drag() 按身份只数本次手势新建的 toast 来隔离。
-  const el = makeDotEl('digraph { rankdir=LR; a -> b -> c; }');
+  const el = makeDotEl(source);
   await renderDot(el);
   const [plus, minus] = el.querySelectorAll('.mermaid-btn'); // 工具条顺序：+ − ⊙ 复制 导出
   return { wrap: el.querySelector('.dot-diagram .mermaid-svg-wrap'), plus, minus };
@@ -380,8 +380,8 @@ function pointer(wrap, type, init) {
 // 在拖动中途弹出的 toast 会被这次手势自己的 click 当成「点了外面」立刻关掉，真
 // Chrome 里等于没提示（2026-11-24 真机复验抓到，jsdom 不会从 pointerup 合成
 // click）。按身份只数新建的：上一个测试的 toast 会被本次 click 关掉，数净增会
-// 变成负数。
-async function drag(wrap, pointerType, end = 'pointerup') {
+// 变成负数。clickTarget 默认是容器（指针捕获下真 Chrome 就把它派发到这儿）。
+async function drag(wrap, pointerType, end = 'pointerup', clickTarget = wrap) {
   const seen = new Set(document.querySelectorAll('.toast'));
   const at = (i) => ({ clientX: 100 + 15 * i, clientY: 100 + 8 * i });
   pointer(wrap, 'pointerdown', { pointerType, button: 0, buttons: 1, ...at(0) });
@@ -389,9 +389,11 @@ async function drag(wrap, pointerType, end = 'pointerup') {
   await new Promise((r) => setTimeout(r, 0));
   pointer(wrap, end, { pointerType, button: 0, ...at(4) });
   // 被取消的按住（原生链接拖拽）后面没有 click。
-  if (end === 'pointerup') wrap.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  return [...document.querySelectorAll('.toast')].filter((t) => !seen.has(t));
+  if (end === 'pointerup') clickTarget.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  return toastsSince(seen);
 }
+// seen 之后新建、此刻仍在文档里的 toast。
+const toastsSince = (seen) => [...document.querySelectorAll('.toast')].filter((t) => !seen.has(t));
 const PAN_HINT = '放大后可拖动：双击或 Ctrl+滚轮';
 
 test('gated-off pan: the cursor advertises zoom at fit and below fit; grab only once panning works', async () => {
@@ -432,4 +434,114 @@ test('pan enabled: a mouse drag pans and stays silent', async () => {
   const zoomVB = svg.getAttribute('viewBox');
   assert.equal((await drag(wrap, 'mouse')).length, 0, 'a drag that works needs no explanation');
   assert.notEqual(svg.getAttribute('viewBox'), zoomVB, 'zoomed in: the drag must actually pan');
+});
+
+// ─── 手势收尾的既有契约（2026-12-03，先钉住再改「位移只量一次」）────────────────
+// 键盘方向键、吞尾随 click、捏合——850fb4f / 2f93911 定下的行为，此前没有行为测试
+// （mutator 在方向键四行上的 10 个变异全部存活）。
+function key(wrap, k) {
+  const e = new dom.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true });
+  wrap.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+const viewBox = (wrap) => wrap.querySelector('svg').getAttribute('viewBox').split(' ').map(Number);
+const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+
+test('keyboard pan: arrow keys are left to the page at fit and pan only once zoomed in', async () => {
+  const { wrap, plus } = await renderGatedDiagram();
+  const fitVB = viewBox(wrap);
+  assert.equal(key(wrap, 'ArrowRight'), false, 'fit: the key is not intercepted (the message list may scroll)');
+  assert.deepEqual(viewBox(wrap), fitVB, 'fit: arrows do not pan');
+  plus.click();
+  const zoomVB = viewBox(wrap);
+  assert.equal(key(wrap, 'ArrowRight'), true, 'zoomed: the diagram owns the key');
+  assert.notDeepEqual(viewBox(wrap), zoomVB, 'zoomed: the arrow key pans');
+  assert.equal(key(wrap, '0'), true, '0 resets');
+  assert.equal(wrap.style.cursor, 'zoom-in');
+});
+
+test('keyboard pan: each arrow moves the view its own way by the same step', async () => {
+  const { wrap, plus } = await renderGatedDiagram();
+  plus.click();
+  const [x0, y0] = viewBox(wrap);
+  key(wrap, 'ArrowRight');
+  const [xR] = viewBox(wrap);
+  key(wrap, 'ArrowLeft');
+  key(wrap, 'ArrowLeft');
+  const [xL] = viewBox(wrap);
+  key(wrap, 'ArrowRight');
+  key(wrap, 'ArrowDown');
+  const [, yD] = viewBox(wrap);
+  key(wrap, 'ArrowUp');
+  key(wrap, 'ArrowUp');
+  const [, yU] = viewBox(wrap);
+  assert.ok(xR > x0 && xL < x0, 'Right moves the view right, Left moves it left');
+  assert.ok(yD > y0 && yU < y0, 'Down moves the view down, Up moves it up');
+  // 从右移一步的位置左移两步 → 左移一步处；上下同理。
+  assert.ok(Math.abs((xR - x0) - (x0 - xL)) < 1e-6, 'Left and Right step the same distance');
+  assert.ok(Math.abs((yD - y0) - (y0 - yU)) < 1e-6, 'Up and Down step the same distance');
+});
+
+test('a drag that moved the view swallows its trailing click; a gated drag leaves it alone', async () => {
+  const { wrap, plus } = await renderGatedDiagram('digraph { rankdir=LR; a [href="https://example.com"]; a -> b; }');
+  const link = wrap.querySelector('svg a');
+  let delivered = 0;
+  link.addEventListener('click', (e) => { delivered++; e.preventDefault(); });
+  await drag(wrap, 'mouse', 'pointerup', link);
+  assert.equal(delivered, 1, 'gated: nothing moved, so the click is not swallowed (in Chrome it lands on the container and closes the previous hint)');
+  plus.click();
+  await drag(wrap, 'mouse', 'pointerup', link);
+  assert.equal(delivered, 1, 'panned: a drag that ends on a link is not a click');
+  click(link);
+  assert.equal(delivered, 2, 'the swallow flag is consumed by exactly one click');
+});
+
+test('a pinch zooms in, raises no hint, and swallows its trailing click', async () => {
+  const { wrap } = await renderGatedDiagram();
+  const fitVB = viewBox(wrap);
+  const seen = new Set(document.querySelectorAll('.toast'));
+  const finger = (type, pointerId, x) => pointer(wrap, type, { pointerType: 'touch', pointerId, isPrimary: pointerId === 1, clientX: x, clientY: 100 });
+  finger('pointerdown', 1, 100);
+  finger('pointerdown', 2, 200);
+  finger('pointermove', 2, 300);
+  finger('pointerup', 1, 100);
+  finger('pointerup', 2, 300);
+  assert.notDeepEqual(viewBox(wrap), fitVB, 'the pinch zoomed in');
+  assert.equal(toastsSince(seen).length, 0, 'a pinch is not a failed pan');
+  let delivered = 0;
+  wrap.addEventListener('click', () => { delivered++; });
+  click(wrap);
+  assert.equal(delivered, 0, 'the trailing click after a pinch is swallowed');
+  click(wrap);
+  assert.equal(delivered, 1, '…exactly once');
+});
+
+// ─── 提示按松手那一刻的门禁算（2026-12-03 评审）──────────────────────────────────
+// 手势中途门禁翻转（捏合放大、拖动中重置）时，提示不能按「起手时被挡」算。
+test('a gesture that ended up moving the view raises no hint, even if it started gated', async () => {
+  const { wrap } = await renderGatedDiagram();
+  const seen = new Set(document.querySelectorAll('.toast'));
+  // 鼠标在门禁档先拖（被挡）→ 手指按下捏合放大 → 手指抬起后鼠标接着拖：此刻已经能平移。
+  pointer(wrap, 'pointerdown', { pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 100 });
+  for (let i = 1; i <= 4; i++) pointer(wrap, 'pointermove', { pointerType: 'mouse', buttons: 1, clientX: 100 + 15 * i, clientY: 100 + 8 * i });
+  pointer(wrap, 'pointerdown', { pointerType: 'touch', pointerId: 2, isPrimary: false, clientX: 300, clientY: 100 });
+  pointer(wrap, 'pointermove', { pointerType: 'touch', pointerId: 2, clientX: 420, clientY: 100 });
+  pointer(wrap, 'pointerup', { pointerType: 'touch', pointerId: 2, clientX: 420, clientY: 100 });
+  const pinchVB = viewBox(wrap);
+  pointer(wrap, 'pointermove', { pointerType: 'mouse', buttons: 1, clientX: 180, clientY: 150 });
+  assert.notDeepEqual(viewBox(wrap), pinchVB, 'the mouse drag now pans');
+  pointer(wrap, 'pointerup', { pointerType: 'mouse', button: 0, clientX: 180, clientY: 150 });
+  assert.equal(toastsSince(seen).length, 0, 'a gesture that panned needs no explanation');
+});
+
+test('resetting in the middle of a drag does not turn the rest of it into a failed pan', async () => {
+  const { wrap, plus } = await renderGatedDiagram();
+  plus.click();
+  const seen = new Set(document.querySelectorAll('.toast'));
+  pointer(wrap, 'pointerdown', { pointerType: 'mouse', button: 0, buttons: 1, clientX: 100, clientY: 100 });
+  pointer(wrap, 'pointermove', { pointerType: 'mouse', buttons: 1, clientX: 150, clientY: 120 }); // panned
+  key(wrap, '0'); // back to fit while the button is still held
+  for (let i = 1; i <= 4; i++) pointer(wrap, 'pointermove', { pointerType: 'mouse', buttons: 1, clientX: 150 + 15 * i, clientY: 120 + 8 * i });
+  pointer(wrap, 'pointerup', { pointerType: 'mouse', button: 0, clientX: 210, clientY: 152 });
+  assert.equal(toastsSince(seen).length, 0, 'this gesture already panned before the reset');
 });
