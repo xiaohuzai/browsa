@@ -368,8 +368,9 @@ async function renderGatedDiagram(source = 'digraph { rankdir=LR; a -> b -> c; }
   // 抓到）。残留由 drag() 按身份只数本次手势新建的 toast 来隔离。
   const el = makeDotEl(source);
   await renderDot(el);
-  const [plus, minus] = el.querySelectorAll('.mermaid-btn'); // 工具条顺序：+ − ⊙ 复制 导出
-  return { wrap: el.querySelector('.dot-diagram .mermaid-svg-wrap'), plus, minus };
+  const [plus, minus, reset] = el.querySelectorAll('.mermaid-btn'); // 工具条顺序：+ − ⊙ 复制 导出
+  const wrapper = el.querySelector('.dot-diagram'); // 滚轮监听挂在这一层
+  return { wrap: wrapper.querySelector('.mermaid-svg-wrap'), plus, minus, reset, wrapper };
 }
 function pointer(wrap, type, init) {
   wrap.dispatchEvent(new dom.window.PointerEvent(type, { bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, ...init }));
@@ -544,4 +545,55 @@ test('resetting in the middle of a drag does not turn the rest of it into a fail
   for (let i = 1; i <= 4; i++) pointer(wrap, 'pointermove', { pointerType: 'mouse', buttons: 1, clientX: 150 + 15 * i, clientY: 120 + 8 * i });
   pointer(wrap, 'pointerup', { pointerType: 'mouse', button: 0, clientX: 210, clientY: 152 });
   assert.equal(toastsSince(seen).length, 0, 'this gesture already panned before the reset');
+});
+
+// ─── 适配档只有一个判断（2026-12-03 评审）──────────────────────────────────────
+// 「是否在适配档」此前有三种算法、两种容差；缩放往返的浮点残差和触控板的亚像素
+// delta 会让它们分叉（真 Chrome 复现：滚轮一档往返后 touch-action 变 none，触屏没法
+// 在图上滑动页面；亚像素捏合后光标 grab，拖动把门禁绕过）。
+function wheel(wrapper, deltaY, x = 10) {
+  const e = new dom.window.WheelEvent('wheel', { bubbles: true, cancelable: true, ctrlKey: true, deltaY, clientX: x, clientY: 10 });
+  wrapper.dispatchEvent(e);
+  return e.defaultPrevented;
+}
+
+test('fit is one state: a wheel notch in and back out leaves the diagram at fit', async () => {
+  const { wrap, wrapper, reset } = await renderGatedDiagram();
+  const fitVB = viewBox(wrap);
+  assert.equal(wheel(wrapper, -100), true, 'Ctrl+wheel belongs to the diagram, not the message list');
+  assert.equal(wrap.style.cursor, 'grab', 'zoomed in');
+  wheel(wrapper, 100);
+  assert.equal(wrap.style.cursor, 'zoom-in', 'back at fit: nothing to drag');
+  assert.equal(wrap.style.touchAction, 'pan-y', 'back at fit: a finger still scrolls the message list over the diagram');
+  assert.equal(reset.disabled, true, 'back at fit: nothing to reset');
+  assert.deepEqual(viewBox(wrap), fitVB, 'back at fit: the whole diagram, centered');
+  assert.equal(key(wrap, 'ArrowRight'), false, 'back at fit: arrows are left to the page');
+  wrap.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  assert.equal(wrap.style.cursor, 'grab', 'back at fit: a double-click zooms in (there is no hidden "off fit" to reset)');
+});
+
+test('fit is one state: a sub-pixel trackpad pinch does not open the pan gate', async () => {
+  const { wrap, wrapper, reset } = await renderGatedDiagram();
+  const fitVB = viewBox(wrap);
+  wheel(wrapper, -0.01); // ×2^(0.02×0.01) ≈ 1.00014
+  assert.equal(wrap.style.cursor, 'zoom-in', 'visually at fit: the cursor must not promise a drag');
+  assert.equal(wrap.style.touchAction, 'pan-y');
+  assert.equal(reset.disabled, true);
+  assert.equal((await drag(wrap, 'mouse')).length, 1, 'still gated: the drag is explained, not performed');
+  assert.deepEqual(viewBox(wrap), fitVB, 'still gated: the drag did not move the diagram');
+  wrap.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
+  assert.equal(wrap.style.cursor, 'grab', 'a double-click zooms in rather than "resetting" an offset nobody can see');
+});
+
+test('fit is one state: a real offset is not fit, even at fit zoom', async () => {
+  const { wrap, wrapper, reset } = await renderGatedDiagram();
+  const fitVB = viewBox(wrap);
+  // 锚定缩放保持光标下的点不动：换锚点往返，缩放回到适配档，图却被平移了几十像素。
+  wheel(wrapper, -100, 10);
+  wheel(wrapper, 100, 140);
+  assert.notDeepEqual(viewBox(wrap), fitVB, 'the diagram came back shifted');
+  assert.equal(reset.disabled, false, 'a visible offset is not "fit": the reset button stays available');
+  assert.equal(wrap.style.cursor, 'zoom-in', 'at fit zoom there is still nothing to drag');
+  reset.click();
+  assert.deepEqual(viewBox(wrap), fitVB, 'reset recenters the whole diagram');
 });
