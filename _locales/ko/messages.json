@@ -1084,7 +1084,7 @@
     "description": "Sidepanel: diagram direction toggle failure toast"
   },
   "mermaidZoomHint": {
-    "message": "다이어그램: + / − 확대·축소, 방향키 이동, 0 초기화",
+    "message": "다이어그램: + / − 확대·축소, 확대 후 방향키 이동, 0 초기화",
     "description": "Sidepanel: diagram keyboard zoom/pan hint (aria-label)"
   },
   "mermaidPanHint": {

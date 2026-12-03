@@ -1084,7 +1084,7 @@
     "description": "Sidepanel: diagram direction toggle failure toast"
   },
   "mermaidZoomHint": {
-    "message": "图表：+ / − 缩放，方向键平移，0 重置",
+    "message": "图表：+ / − 缩放，放大后方向键平移，0 重置",
     "description": "Sidepanel: diagram keyboard zoom/pan hint (aria-label)"
   },
   "mermaidPanHint": {
