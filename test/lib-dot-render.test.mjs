@@ -517,6 +517,17 @@ test('a pinch zooms in, raises no hint, and swallows its trailing click', async 
   assert.equal(delivered, 1, '…exactly once');
 });
 
+test('a cancelled press does not swallow the next real click', async () => {
+  const { wrap, plus } = await renderGatedDiagram('digraph { rankdir=LR; a [href="https://example.com"]; a -> b; }');
+  const link = wrap.querySelector('svg a');
+  let delivered = 0;
+  link.addEventListener('click', (e) => { delivered++; e.preventDefault(); });
+  plus.click();
+  await drag(wrap, 'mouse', 'pointercancel', link); // 平移过的按住被取消（原生链接拖拽）
+  click(link);
+  assert.equal(delivered, 1, 'a cancelled press has no trailing click, so it must not arm the swallow');
+});
+
 // ─── 提示按松手那一刻的门禁算（2026-12-03 评审）──────────────────────────────────
 // 手势中途门禁翻转（捏合放大、拖动中重置）时，提示不能按「起手时被挡」算。
 test('a gesture that ended up moving the view raises no hint, even if it started gated', async () => {
