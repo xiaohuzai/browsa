@@ -254,15 +254,38 @@ test('agentPendingKey is unique per call and scoped; sweepAgentPending removes o
 
 // --------------- creation half: chunks must carry reqKey ----------------------
 
-test('every chat-handler approval/clarify site keys by agentPendingKey and rides reqKey on its chunk', async () => {
-  const fs = await import('fs/promises');
-  const src = await fs.readFile(new URL('../lib/handlers/chat-handler.js', import.meta.url), 'utf8');
-  assert.equal((src.match(/agentPendingKey\(tabId\)/g) || []).length, 5,
-    'hermes approval+clarify, opencode approval+clarify, bridge approval — five scoped keys');
-  assert.equal((src.match(/type: 'APPROVAL', data, reqKey \}\)/g) || []).length, 3,
-    'all three approval chunk pushes carry reqKey (a chunk without it gets a dead card)');
-  assert.equal((src.match(/type: 'CLARIFY', data, reqKey \}\)/g) || []).length, 2,
-    'both clarify chunk pushes carry reqKey');
+test('agent callbacks register before push, isolate requests and ignore superseded turns', async () => {
+  const { createAgentPending } = await import('../lib/handlers/agent-stream-session.js');
+  const approvals = new Map(), clarifications = new Map(), pushed = [];
+  let live = true;
+  const pending = createAgentPending({
+    scope: 'thread', owned: () => live, approvals, clarifications,
+    push: chunk => {
+      const map = chunk.type === 'APPROVAL' ? approvals : clarifications;
+      assert.equal(map.get(chunk.reqKey)?.data, chunk.data);
+      assert.match(chunk.reqKey, /^thread::/);
+      pushed.push(chunk);
+    },
+  });
+  for (const kind of ['hermes', 'opencode', 'bridge']) {
+    const ctx = { baseUrl: kind, apiKey: 'private', sessionId: 's' };
+    const callbacks = pending(kind, ctx);
+    callbacks.onApproval({ requestId: kind, approval_id: 'a', run_id: 'r' });
+    if (kind !== 'bridge') callbacks.onClarify({ requestId: kind, clarify_id: 'c', run_id: 'r' });
+    live = false;
+    callbacks.onApproval({});
+    callbacks.onClarify?.({});
+    live = true;
+  }
+  assert.deepEqual(pushed.map(c => c.type), ['APPROVAL', 'CLARIFY', 'APPROVAL', 'CLARIFY', 'APPROVAL']);
+  assert.equal(new Set(pushed.map(c => c.reqKey)).size, 5);
+  assert.equal(approvals.size, 3);
+  assert.equal(clarifications.size, 2);
+  assert.equal(approvals.get(pushed[0].reqKey).approvalId, 'a');
+  assert.equal(clarifications.get(pushed[1].reqKey).clarifyId, 'c');
+  assert.equal(clarifications.get(pushed[3].reqKey).sessionId, 's');
+  assert.equal(approvals.get(pushed[4].reqKey).apiKey, 'private');
+  assert.ok(!JSON.stringify(pushed).includes('private'));
 });
 
 // --------------- isHermes routing -----------------------------------------------

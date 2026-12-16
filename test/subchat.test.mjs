@@ -322,10 +322,8 @@ test('SUBCHAT pushes tool progress + approval/clarify chunks and relays replies 
   const subchatSrc = await readSubchatHandlerSrc();
   assert.match(subchatSrc, /pushSubChatChunk\(subId, \{ type: 'SUBCHAT_TOOL_PROGRESS', subId, text \}\)/);
   // 2026-10-15 并发审批堆叠：chunk 带 reqKey，应答按 reqKey 精确路由。
-  assert.match(subchatSrc, /pushSubChatChunk\(subId, \{ type: 'SUBCHAT_APPROVAL', subId, data, reqKey \}\)/);
-  assert.match(subchatSrc, /pushSubChatChunk\(subId, \{ type: 'SUBCHAT_CLARIFY', subId, data, reqKey \}\)/);
-  assert.equal((subchatSrc.match(/const reqKey = agentPendingKey\(subId\);/g) || []).length, 5,
-    'all five creation sites (opencode appr+clar, bridge appr, hermes appr+clar) key by agentPendingKey');
+  assert.match(subchatSrc, /scope: subId, owned, approvals: subchatPendingApprovals, clarifications: subchatPendingClarifications/);
+  assert.ok(subchatSrc.includes('pushSubChatChunk(subId, { type: `SUBCHAT_${type}`, subId, data, reqKey })'));
   // 2026-11-03: the four "answer a pending card" paths collapsed into
   // respondPending(map, relay, reqKey, payload, missing) in approval-relay.js, so
   // the pin moved to the call sites: each twin must still route by reqKey
@@ -341,12 +339,9 @@ test('SUBCHAT pushes tool progress + approval/clarify chunks and relays replies 
     /respondPending\(\{\s*map: subchatPendingClarifications,\s*relay: relayClarify,\s*reqKey: msg\.reqKey,\s*payload: msg\.response,/,
     'clarification relay must route by reqKey',
   );
-  // Runs + opencode + bridge branches all wire onApproval: two `onApproval:`
-  // option keys (opencode/bridge) plus the runs branch's local const passed
-  // as shorthand (`onApproval,` at the runsApiStream call).
-  assert.equal((subchatSrc.match(/onApproval:/g) || []).length, 2, 'opencode + bridge branches must surface approval requests');
-  assert.match(subchatSrc, /const onApproval = \(data\) => \{/, 'the runs branch must define its own approval handler');
-  assert.match(subchatSrc, /\n          onApproval,\n/, 'the runs branch must pass its approval handler to runsApiStream');
+  for (const kind of ['opencode', 'bridge', 'hermes']) {
+    assert.ok(subchatSrc.includes(`...pending('${kind}',`), kind + ' must surface pending requests');
+  }
   assert.equal((subchatSrc.match(/onToolProgress:/g) || []).length, 3, 'all three agent branches must surface tool progress');
   // subId-scoped pending maps (reqKey-keyed since the stacking fix), swept on
   // abort AND turn end.
@@ -573,8 +568,9 @@ test('all SUBCHAT pushes and pending-map writes are gated by this turn\'s contro
   assert.match(subchatSrc, /const pushSubChatChunk = \(id, payload\) => \{ if \(owned\(\)\) rawPushSubChatChunk\(id, payload\); \};/,
     'every push goes through the owned-gated local wrapper');
   assert.equal((subchatSrc.match(/rawPushSubChatChunk\(/g) || []).length, 1, 'the raw pusher is called exactly once — inside the wrapper');
-  assert.equal((subchatSrc.match(/if \(!owned\(\)\) return;/g) || []).length, 5,
-    'all five approval/clarify creation sites must gate the pending-map write on owned()');
+  assert.match(subchatSrc, /createAgentPending\(\{\s*scope: subId, owned,/);
+  assert.doesNotMatch(subchatSrc, /subchatPending(?:Approvals|Clarifications)\.set\(/,
+    'pending writes must pass through the shared ownership gate');
 });
 
 test('stop→resend: a late session-create resolution must not clobber the new turn\'s session map', async () => {

@@ -965,13 +965,15 @@ test('swapBubbleContent: closed card stays dead, refresh:false skips rehighlight
 
   // (c) swap 抛错：finally 仍把卡放回气泡（卡不能丢进稀薄空气）。
   const bubble3 = makeParagraphBubble('Alpha beta gamma.', 63);
-  openDetailThread(bubble3, 'Alpha', bubble3.querySelector('p'));
+  openDetailThread(bubble3, 'Alpha', bubble3.querySelector('p'), { start: 0, end: 5, text: 'Alpha' });
   const card3 = bubble3.querySelector('.detail-thread-card');
   await assert.rejects(swapBubbleContent(bubble3, () => {
     bubble3.innerHTML = '<p>Alpha beta gamma.</p>';
     throw new Error('swap boom');
   }), /swap boom/);
   assert.ok(bubble3.contains(card3), 'swap 抛错后嵌套卡仍须留在气泡里');
+  assert.equal(h.ranges.at(-1).toString(), 'Alpha');
+  assert.equal(h.ranges.at(-1).startContainer, bubble3.querySelector('p').firstChild);
   card3.querySelector('.detail-thread-close').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   await flushDetailThreadStore();
 });

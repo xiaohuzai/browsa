@@ -12,5 +12,5 @@ jobs:
     name: Test + Compat Check
     uses: xiaohuzai/release-flow/.github/workflows/ci.yml@v1
     with:
-      # 仅这些源码路径有改动才跑测试；纯文档/样式改动跳过（job 仍报告结论）
-      skip_paths: '^(manifest\.json|background\.js|sidepanel\.(js|html)|options\.(js|html)|lib/|test/|build/|_locales/|package\.json|package-lock\.json|check-compat\.sh)'
+      # 仅这些源码路径有改动才跑测试；纯文档改动跳过（job 仍报告结论）
+      skip_paths: '^(manifest\.json|background\.js|(sidepanel|options)\.(js|html|css)|offscreen\.(js|html)|lib/|test/|build/|_locales/|package\.json|package-lock\.json|check-compat\.sh)'

@@ -79,7 +79,6 @@ function makeRunner(over = {}) {
       calls.dnrAdded.push({ ruleId, platform, cookie });
     },
     removeMediaHeaders: async (ruleId) => { calls.dnrRemoved.push(ruleId); },
-    refreshStreams: async () => null,
     reconstruct: async () => ({ ok: false, error: 'no-context' }),
     onIdle: async () => { calls.idle++; },
     runAudioTranscribePipeline: async ({ env }) => {
@@ -253,4 +252,31 @@ test('resumeActiveJobs only picks queued/running, never paused/done', async () =
   await runner.resumeActiveJobs();
   await waitFor(async () => seen.length > 0);
   assert.equal(seen.length, 1, 'paused/done jobs must not be auto-resumed');
+});
+
+test('offscreen refresh carries the original YouTube job URL', async (t) => {
+  const job = baseJob('yt-refresh', {
+    platform: 'youtube', assetId: 'yt-original', pageUrl: 'https://www.youtube.com/shorts/original',
+  });
+  await saveAsrJob(job);
+  await saveAsrJobPayload(job.jobId, {
+    asr: { provider: 'qwen', apiKey: 'k', baseUrl: job.baseUrl, model: job.model },
+    ctx: { audioUrl: 'https://cdn/a' },
+  });
+  let request;
+  chrome.runtime = { sendMessage: async msg => {
+    request = msg;
+    return { data: { ok: false } };
+  } };
+  t.after(() => { delete chrome.runtime; });
+  const { runner, calls } = makeRunner({
+    runAudioTranscribePipeline: async ({ env }) => {
+      await env.refreshStreams('youtube', 'audio');
+      throw new Error('ASR download failed: 403');
+    },
+  });
+  await runner.enqueue(job.jobId);
+  await waitFor(() => calls.idle > 0);
+  assert.equal(request?.type, 'ASR_FRESH_URLS');
+  assert.equal(request.videoUrl, job.pageUrl);
 });

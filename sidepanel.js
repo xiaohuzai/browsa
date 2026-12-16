@@ -1278,9 +1278,9 @@ function compactArkErrorText(msg) {
 // 播放地址过期（deadline 签名 URL → CDN 无条件 403）的自愈：让页面重拉 playurl
 // 换全新签名 URL。want='audio' 只刷音频流（纯 ASR）；'all' 连 video/muxed 一起刷
 //（视频解析管线用）。返回流数组；失败返回 null（调用方走现有兜底），不抛错。
-async function refreshAsrStreams(platform, want = 'audio') {
+async function refreshAsrStreams(platform, want = 'audio', videoUrl) {
   try {
-    const r = await sendMessage({ type: 'ASR_FRESH_URLS', tabId: currentTabId, platform, want, videoUrl: '' }).catch(() => null);
+    const r = await sendMessage({ type: 'ASR_FRESH_URLS', tabId: currentTabId, platform, want, videoUrl }).catch(() => null);
     // envelope：background 的 onMessage 把 handle() 返回值包成 {ok, data: result}，
     // ASR_FRESH_URLS 返回扁平 {ok, streams}——判 data.ok（曾嵌套读错层导致永远
     // 解析不到，2026-08-25 实机教训）。

@@ -292,3 +292,33 @@ test('Bilibili ASR injected funcs surface a clear error when neither path nor IN
     assert.match(String(err), /bvid/);
   }
 });
+
+test('YouTube attach and 403 refresh reject another video after SPA navigation', async (t) => {
+  const window = {
+    location: { pathname: '/shorts/current' },
+    __browsaFetchFreshYouTubeStreams: async id => ({ streams: [{ type: 'audio', url: 'https://example.org/' + id }] }),
+  };
+  const original = globalThis.chrome;
+  t.after(() => { globalThis.chrome = original; });
+  globalThis.chrome = {
+    cookies: { getAll: async () => [] },
+    scripting: { executeScript: async ({ func, args = [] }) => func
+      ? [{ result: await vm.runInNewContext('(' + func + ')(...args)', { window, URLSearchParams, args }) }]
+      : [] },
+  };
+  const { buildAsrPendingCtx } = await import('../lib/handlers/attach-asr-pending.js');
+  const { handleAttachConfirm } = await import('../lib/handlers/attach-confirm-handler.js');
+  for (const captured of [false, true]) {
+    window.__browsaGetPlayerAudioStreams = id => captured
+      ? [{ type: 'audio', hasPot: true, url: 'https://example.org/' + id }] : [];
+    for (const id of ['current', 'previous']) {
+      const videoUrl = 'https://www.youtube.com/watch?v=' + id;
+      const ctx = await buildAsrPendingCtx(1, { mode: 'youtube', meta: { url: videoUrl } },
+        { asr: { enabled: true, apiKey: 'mock' } }, { skipJobLookup: true });
+      const fresh = await handleAttachConfirm({ type: 'ASR_FRESH_URLS', platform: 'youtube', tabId: 1, videoUrl });
+      assert.equal(ctx?.audioUrl, id === 'current' ? 'https://example.org/current' : undefined);
+      assert.equal(fresh.ok, id === 'current');
+      if (!fresh.ok) assert.equal(fresh.streams, undefined);
+    }
+  }
+});

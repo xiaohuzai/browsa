@@ -114,7 +114,7 @@ test('fetchLlmsTxt: rejects an HTML response even on HTTP 200 (x.com/llms.txt ca
   setFetchImpl(async () => ({
     ok: true, status: 200,
     headers: { get: (h) => (String(h).toLowerCase() === 'content-type' ? 'text/html; charset=utf-8' : null) },
-    text: async () => '<!DOCTYPE html><html><head><title>x</title></head><body>nav nav</body></html>',
+    body: new Response('<!DOCTYPE html><html><head><title>x</title></head><body>nav nav</body></html>').body,
   }));
   const got = await fetchLlmsTxt('https://x.com/someuser/status/123');
   assert.equal(got, null, 'HTML body must be rejected even with a 200 status');
@@ -125,7 +125,7 @@ test('fetchLlmsTxt: rejects an HTML-looking body when Content-Type header is abs
   setFetchImpl(async () => ({
     ok: true, status: 200,
     headers: { get: () => null }, // no Content-Type at all
-    text: async () => '<!DOCTYPE html><html><body>hello</body></html>',
+    body: new Response('<!DOCTYPE html><html><body>hello</body></html>').body,
   }));
   assert.equal(await fetchLlmsTxt('https://nohdr.example.com/'), null);
 });
@@ -135,13 +135,13 @@ test('fetchLlmsTxt: accepts a real text/plain llms.txt', async () => {
   setFetchImpl(async () => ({
     ok: true, status: 200,
     headers: { get: (h) => (String(h).toLowerCase() === 'content-type' ? 'text/plain; charset=utf-8' : null) },
-    text: async () => '# example\n\n- https://example.com/readme',
+    body: new Response('# example\n\n- https://example.com/readme').body,
   }));
   assert.equal(await fetchLlmsTxt('https://example.com/'), '# example\n\n- https://example.com/readme');
 });
 
 test('withSiteInstructions: origin with llms.txt -> instructions prepended to ctx.text', async () => {
-  setFetchImpl(async () => ({ ok: true, status: 200, text: async () => 'Follow the docs. Cite the source.' }));
+  setFetchImpl(async () => new Response('Follow the docs. Cite the source.'));
   const ctx = { meta: { url: 'https://docs.example.com/guide' }, mode: 'dom', text: 'the body' };
   const out = await withSiteInstructions(ctx, { llmsTxtEnabled: true });
   assert.notEqual(out, ctx, 'a new ctx object is returned (text changed)');
@@ -149,7 +149,7 @@ test('withSiteInstructions: origin with llms.txt -> instructions prepended to ct
 });
 
 test('withSiteInstructions: returns ctx unchanged when llms.txt is empty/whitespace', async () => {
-  setFetchImpl(async () => ({ ok: true, status: 200, text: async () => '   ' }));
+  setFetchImpl(async () => new Response('   '));
   const ctx = { meta: { url: 'https://empty.example.com/' }, mode: 'dom', text: 'body' };
   const out = await withSiteInstructions(ctx, { llmsTxtEnabled: true });
   assert.equal(out.text, 'body');
@@ -160,7 +160,7 @@ test('withSiteInstructions: returns ctx unchanged when llms.txt is empty/whitesp
 test('ATTACH_PAGE (dom): origin with llms.txt -> stored history entry contains the instructions', async () => {
   clearLlmsCache();
   executeScriptCalls = [];
-  setFetchImpl(async () => ({ ok: true, status: 200, text: async () => 'This is the site instruction text.' }));
+  setFetchImpl(async () => new Response('This is the site instruction text.'));
   localArea._set({ llmsTxtEnabled: true });
 
   const res = await handle({ type: 'ATTACH_PAGE', tabId: 1, mode: 'dom' }, { tab: { id: 1 } });

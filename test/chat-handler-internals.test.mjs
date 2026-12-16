@@ -39,7 +39,7 @@ test('fetchLlmsTxt fetches and caches /llms.txt for the tab origin', async () =>
   globalThis.fetch = async (url) => {
     fetchCalls++;
     assert.equal(url, 'https://example.com/llms.txt');
-    return { ok: true, text: async () => 'Be concise.' };
+    return new Response('Be concise.');
   };
   const text = await fetchLlmsTxt('https://example.com/some/page?x=1');
   assert.equal(text, 'Be concise.');
@@ -75,11 +75,18 @@ test('fetchLlmsTxt caches null and does not throw when fetch rejects (network er
 test('fetchLlmsTxt caps content at 8000 characters', async () => {
   const { fetchLlmsTxt, llmsTxtCache } = await import('../lib/handlers/chat-handler.js');
   llmsTxtCache.clear();
-  const long = 'x'.repeat(20000);
-  globalThis.fetch = async () => ({ ok: true, text: async () => long });
+  let cancelled = false;
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(c) {
+      c.enqueue(new TextEncoder().encode('  ' + '字'.repeat(12000)));
+      // Keep the stream open so a full-body read cannot pass this test.
+    },
+    cancel() { cancelled = true; },
+  }));
 
   const text = await fetchLlmsTxt('https://bigfile.example.com/');
-  assert.equal(text.length, 8000, 'content must be capped at 8 KB');
+  assert.equal(text, '字'.repeat(8000));
+  assert.ok(cancelled);
 });
 
 test('fetchLlmsTxt returns null for an unparsable tab URL without throwing', async () => {
