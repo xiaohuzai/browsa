@@ -92,6 +92,7 @@ function makeChrome(localArea, { transcript = null, hasAudio = true, hasFreshStr
             return [{ result: { streams: [], videoDurationSec: 300, asrExpiredError: 'player 返回空音频流列表' } }];
           }
           return [{ result: {
+            videoId: 'abc123XYZ',
             streams: [
               { type: 'audio', label: '128 kbps', url: 'https://rr2---sn.googlevideo.com/videoplayback?pot=abc&itag=140', bandwidth: 128000, hasAudio: true, duration: 0, size: 4_800_000, codecs: 'mp4a.40.2', id: 140 },
               { type: 'audio', label: '70 kbps', url: 'https://rr2---sn.googlevideo.com/videoplayback?pot=def&itag=139', bandwidth: 70000, hasAudio: true, duration: 0, size: 2_600_000, codecs: 'opus', id: 139 },
@@ -540,7 +541,7 @@ test('ASR_FRESH_URLS returns a FLAT {ok, streams} so the onMessage data: wrap le
   chromeMock.scripting.executeScript = async (opts) => {
     if (opts.files) return [{ result: undefined }];
     if ((opts.func?.toString() || '').includes('__browsaFetchFreshYouTubeStreams')) {
-      return [{ result: { ok: true, streams: [{ type: 'audio', url: 'https://rr.googlevideo.com/videoplayback?pot=fresh', bandwidth: 64000 }] } }];
+      return [{ result: { ok: true, videoId: 'abc123XYZ', streams: [{ type: 'audio', url: 'https://rr.googlevideo.com/videoplayback?pot=fresh', bandwidth: 64000 }] } }];
     }
     return origExecute(opts);
   };
@@ -625,7 +626,7 @@ test('ATTACH_PAGE xiaoyuzhou: cache without mediaUrl falls back to the og:audio 
   const ogUrl = 'https://audioclip.oss-cn-shanghai.aliyuncs.com/ep/xyz.m4a';
   globalThis.fetch = async (url) => {
     assert.equal(String(url), XY_URL, 'the og fallback fetches the episode page itself');
-    return { ok: true, text: async () => `<html><meta property="og:audio" content="${ogUrl.replace('&', '&amp;')}" /></html>` };
+    return new Response(`<html><meta property="og:audio" content="${ogUrl.replace('&', '&amp;')}" /></html>`);
   };
   try {
     const { handle } = await import('../background.js');
@@ -649,7 +650,7 @@ test('ATTACH_PAGE xiaoyuzhou: no direct URL anywhere degrades to plain attach + 
   const tabId = nextTabId++;
   await primeXiaoyuzhouCache(tabId, { eid: '66f5ac71e4185dc4d3d43a27', title: '两路都没有', duration: 1800 });
   const prevFetch = globalThis.fetch;
-  globalThis.fetch = async () => ({ ok: true, text: async () => '<meta property="og:audio" content="https://cdn.evil.example.com/a.mp3" />' });
+  globalThis.fetch = async () => new Response('<meta property="og:audio" content="https://cdn.evil.example.com/a.mp3" />');
   try {
     const { handle } = await import('../background.js');
     const res = await handle({ type: 'ATTACH_PAGE', tabId, mode: 'auto' }, { tab: { id: tabId } });

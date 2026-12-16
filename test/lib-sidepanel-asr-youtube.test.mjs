@@ -49,6 +49,7 @@ globalThis.OfflineAudioContext = class {
 
 let sent = [];
 let confirmed = null;
+let refreshRequest;
 let dnrRule = null;   // captured DNR rule (youtube: must inject Referer/Origin/Cookie)
 let dnrCalls = 0;
 let downloadHeaders = null; // captured fetch headers of the audio download
@@ -57,6 +58,7 @@ let uploadedFileName = '';
 
 globalThis.fetch = async (url, init) => {
   if (typeof url === 'string' && url.includes('googlevideo.com/videoplayback')) {
+    if (url.includes('pot=abc')) return { ok: false, status: 403 };
     downloadHeaders = init?.headers || null;
     return { ok: true, blob: async () => new Blob([new Uint8Array(1100 * 1024)]) };
   }
@@ -113,6 +115,11 @@ globalThis.chrome = {
       sent.push(msg.type);
       if (msg.type === 'GET_CONFIG') { cb({ data: {} }); return; }
       if (msg.type === 'STREAM_PEEK') { cb({ inFlight: false }); return; }
+      if (msg.type === 'ASR_FRESH_URLS') {
+        refreshRequest = msg;
+        cb({ ok: true, data: { ok: true, streams: [{ type: 'audio', url: 'https://rr.googlevideo.com/videoplayback?pot=fresh' }] } });
+        return;
+      }
       if (msg.type === 'ATTACH_PAGE') {
         cb({
           ok: true, data: {
@@ -156,6 +163,8 @@ test('youtube ASR: DNR injects youtube Referer+Origin+Cookie, download sends Ran
   attachBtn.click();
   await new Promise((r) => setTimeout(r, 50));
 
+  assert.equal(refreshRequest?.videoUrl, 'https://www.youtube.com/watch?v=abc123XYZ',
+    '403 refresh must carry the original video URL');
   // The download fetch itself must NOT carry the bilibili Referer (would be
   // wrong for googlevideo); Range is fine (helps CDN accept the request).
   assert.ok(downloadHeaders, 'download must carry a headers object');

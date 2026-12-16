@@ -1062,3 +1062,24 @@ test('clearModelCatalog removes the key', async () => {
   assert.equal(localArea._dump().modelCatalog, undefined);
   assert.equal(await storage.getModelCatalog(), null);
 });
+
+test('load and export distinguish missing or malformed bodies from saved empty sessions', async () => {
+  for (const body of [undefined, 'bad', []]) {
+    reset();
+    await localArea.set({
+      savedSessions: [{ id: 'target' }],
+      ...(body === undefined ? {} : { session_target: body }),
+      activeSessionId: 'original', historyGeneration: 'old', agentContextId: 'agent',
+      history: [{ role: 'user', content: 'keep' }],
+    });
+    const before = await localArea.get(null);
+    if (Array.isArray(body)) {
+      assert.equal(await storage.loadSession('target'), 0);
+      assert.deepEqual((await storage.getSessionFull('target')).history, []);
+    } else {
+      assert.equal(await storage.loadSession('target'), -1);
+      assert.deepEqual(await localArea.get(null), before);
+      assert.equal(await storage.getSessionFull('target'), null);
+    }
+  }
+});
