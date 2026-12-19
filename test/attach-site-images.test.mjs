@@ -288,7 +288,7 @@ function installFigureEnv({ failDownloads = false } = {}) {
     getContext() { return { fillRect() {}, drawImage() {} }; }
     async convertToBlob() { return new Blob([new Uint8Array([0x42, 0x44])], { type: 'image/jpeg' }); }
   };
-  globalThis.fetch = async (url) => (!failDownloads && /zhimg\.com|byteimg\.com|geekbang\.org|imedao\.com|example\.com/.test(String(url))
+  globalThis.fetch = async (url) => (!failDownloads && /zhimg\.com|byteimg\.com|geekbang\.org|imedao\.com|twimg\.com|example\.com/.test(String(url))
     ? { ok: true, blob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: 'image/jpeg' }) }
     : { ok: false });
   return () => {
@@ -576,6 +576,90 @@ test('xueqiu chain: real extractXueqiuPost → push → cache → storage carrie
   } finally { restoreEnv(); }
 });
 
+// ── X 链路地板（2026-12-19 扫描：配图推文 / X 长文附加后没有图）────────────
+//
+// 真实 TweetResultByRestId / ArticleByTweetId 载荷形状（登出客户端）→ 真
+// extractTweetFromResult / extractTwitterArticle → TWITTER_TWEET 落缓存 → 真
+// ATTACH_PAGE（合成器 + twitter inlineImages caps + [图N] 管线 + 落库），只 stub
+// 网络。对照：v0.45.4 的通用阅读路径在同一文章页附上 12 张配图；合成文本里的
+// URL-only 裸行（`[图N] url`）让模型一张也看不到，pbs 无 Referer 门。
+
+const twCs = require(fileURLToPath(new URL('../lib/content-scripts/twitter-content-script.js', import.meta.url)));
+
+test('X chain: new-shape photo tweet → passive cache → the photo rides the entry as [图1]', async () => {
+  const tweet = twCs.extractTweetFromResult({
+    __typename: 'Tweet', rest_id: '266031293945503744',
+    legacy: { lang: 'en', entities: { media: [{ expanded_url: 'https://x.com/BarackObama/status/266031293945503744/photo/1' }] } },
+    details: { full_text: 'Four more years. http://t.co/bAJE6Vom', created_at_ms: 1352261778000 },
+    url_entities: [],
+    media_entities2: [{ __typename: 'ApiMediaEntity', type: 'photo', indices: [17, 37], media_url_https: 'https://pbs.twimg.com/media/A7EiDWcCYAAZT1D.jpg' }],
+    core: { user_results: { result: { core: { name: 'Barack Obama', screen_name: 'BarackObama' } } } },
+    counts: { favorite_count: 453575 },
+  });
+  const tabId = addTab(40, 'https://x.com/BarackObama/status/266031293945503744', 'X');
+  await handle({ type: 'TWITTER_TWEET', tweet }, { tab: { id: tabId } });
+  const restoreEnv = installFigureEnv();
+  dnrCalls.length = 0;
+  try {
+    const res = await handle({ type: 'ATTACH_PAGE', tabId, mode: 'dom' }, { tab: { id: tabId } });
+    assert.equal(res.ok, true, res.error || '');
+    assert.equal(res.ctx.mode, 'twitter');
+    const entry = await lastEntry();
+    assert.ok(Array.isArray(entry.content), '配图必须随条目入库——合成器退回 URL-only 裸行或 twitter 掉了 inlineImages 时本测试红');
+    const imgParts = entry.content.filter((p) => p?.type === 'image_url');
+    assert.deepEqual(imgParts, [{ type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QkQ=' } }]);
+    const text = entry.content.filter((p) => p?.type === 'text').map((p) => p.text).join('\n');
+    assert.match(text, /\[图1\] 配图/, 'the anchor carries the alt');
+    assert.ok(!text.includes('pbs.twimg.com'), '锚点替换后 URL 不残留');
+    assert.ok(!text.includes('t.co/bAJE6Vom'), '媒体短链不残留');
+    assert.match(text, /Four more years\./);
+    assert.equal(dnrCalls.length, 0, 'pbs 无 Referer 门，不碰 DNR');
+  } finally { restoreEnv(); }
+});
+
+test('X chain: X Article (ArticleByTweetId) → merged cache → cover + in-place figure ride the entry, links kept', async () => {
+  const result = {
+    title: 'AI 10X acceleration in 2027',
+    content_state: { blocks: [
+      { type: 'unstyled', text: 'See the launch post.', entity_ranges: [{ key: 0, offset: 8, length: 11 }] },
+      { type: 'atomic', text: ' ', entity_ranges: [{ key: 1, offset: 0, length: 1 }] },
+      { type: 'unstyled', text: 'Closing paragraph.' },
+    ], entity_map: [
+      { key: '0', value: { type: 'LINK', data: { url: 'https://openai.com/index/chatgpt/' } } },
+      { key: '1', value: { type: 'MEDIA', data: { media_items: [{ media_category: 'DraftTweetImage', media_id: '111' }] } } },
+    ] },
+    media_entities: [{ media_id: '111', media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/AAA.jpg' } }],
+    cover_media_results: { result: { media_info: { original_img_url: 'https://pbs.twimg.com/media/COVER.jpg' } } },
+  };
+  const byId = { rest_id: '99', result: { article: { article_results: { result } } } };
+  const article = twCs.extractTwitterArticle({ data: { tweet_result_by_rest_id: byId } });
+  assert.ok(article && !article.partial, 'the full article must be complete (no active fallback needed)');
+  const tabId = addTab(41, 'https://x.com/eladgil/status/2133665154470683001', 'X Article');
+  await handle({
+    type: 'TWITTER_TWEET',
+    tweet: {
+      tweetId: '99', text: 'So much is happening in AI. https://x.com/i/article/1',
+      author: 'Elad Gil', screenName: 'eladgil', likes: 31068, retweets: 4774, replies: 1227, quotes: 1800, article,
+    },
+  }, { tab: { id: tabId } });
+  const restoreEnv = installFigureEnv();
+  try {
+    const res = await handle({ type: 'ATTACH_PAGE', tabId, mode: 'dom' }, { tab: { id: tabId } });
+    assert.equal(res.ok, true, res.error || '');
+    assert.equal(res.ctx.mode, 'twitter');
+    const entry = await lastEntry();
+    assert.ok(Array.isArray(entry.content), '长文配图必须随条目入库');
+    const imgParts = entry.content.filter((p) => p?.type === 'image_url');
+    assert.equal(imgParts.length, 2, 'cover + the in-place figure');
+    const text = entry.content.filter((p) => p?.type === 'text').map((p) => p.text).join('\n');
+    assert.match(text, /\[图1\] 封面/, 'cover is the first figure, under the heading');
+    assert.match(text, /\[图2\]/, 'the in-place figure keeps its position in the body');
+    assert.match(text, /\[launch post\]\(https:\/\/openai\.com\/index\/chatgpt\/\)/, 'article links survive');
+    assert.ok(!/COVER\.jpg|AAA\.jpg/.test(text), 'anchored figure URLs do not linger');
+    assert.ok(!text.includes('t.co/gwmKv0RS2r'));
+  } finally { restoreEnv(); }
+});
+
 // ── X syndication 兜底（2026-10-16 登录墙报告）─────────────────────────────
 // 用户实测：X 推文页本地提取为空时，auto 曾静默落到 r.jina.ai——匿名服务端
 // 抓取只拿得到 X 的登录墙（Log in/Sign up 全是噪声），图片也丢。修复：
@@ -639,8 +723,11 @@ test('X syndication fallback: dead page state still yields the clean tweet (auto
     const text = typeof entry.content === 'string' ? entry.content : entry.content[0].text;
     assert.match(text, /太傻逼了，实在看不下去了/, 'the authoritative tweet text must ride');
     assert.match(text, /lidang 立党 @lidangzzz/);
-    assert.match(text, /\[图1\] https:\/\/pbs\.twimg\.com\/media\/HUtL-cUWQAAXT-W\.jpg\?name=large/,
-      'photo rides as an [图N] URL line when bytes fail open (Node has no canvas)');
+    // URL-only photo → Markdown image (the twitter inlineImages cap, 2026-12-19);
+    // when the [图N] pipeline cannot decode it (Node has no canvas) it fails
+    // open and keeps the image syntax — the model still sees the URL.
+    assert.match(text, /!\[配图\]\(https:\/\/pbs\.twimg\.com\/media\/HUtL-cUWQAAXT-W\.jpg\?name=large\)/,
+      'photo rides as a Markdown image; undecodable bytes fail open to the URL');
     assert.ok(!text.includes('t.co/3acKIMMgsK'), 'the trailing t.co link must be trimmed');
     assert.ok(stub.fetched.includes(SYND_URL), 'the syndication URL (incl. pinned token) must be requested');
     // 2026-11-03 第二批审计（content-5）：照片下载必须走共享安全包络

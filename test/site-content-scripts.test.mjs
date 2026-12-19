@@ -1144,7 +1144,7 @@ function loadContentScript(name) {
 // twitter-content-script.js
 // ============================================================================
 {
-  const { isTwitterTweetUrl, extractTweetFromResult, extractTwitterTweet, installTwitterInterceptor, activeXFetch, extractTweetFromDom, extractTweetsFromInitState } =
+  const { twitterGraphqlOp, isTwitterTweetUrl, extractTweetFromResult, extractTwitterTweet, installTwitterInterceptor, activeXFetch, extractTweetFromDom, extractTweetsFromInitState, extractTwitterArticle, articleTextFromContentState, extractArticleFromDom } =
     loadContentScript('twitter-content-script.js');
 
   test('twitter: isTwitterTweetUrl matches both twitter.com and x.com for TweetDetail/TweetResultByRestId', () => {
@@ -1506,6 +1506,315 @@ function loadContentScript(name) {
       } finally {
         if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
       }
+    });
+  }
+
+  // X Articles (2026-12-19 user report: an article tweet attached as just the
+  // one-line tweet text + stats). New 2026 payloads split the tweet from the
+  // article: TweetResultByRestId/TweetDetail carries details.full_text and a
+  // preview-only article; ArticleByTweetId carries content_state (the body).
+  {
+    test('twitter: graphql op matcher accepts api.x.com and ArticleByTweetId (new client host)', () => {
+      assert.equal(twitterGraphqlOp('https://api.x.com/graphql/crh53lQpIWmyLnuFHbQZBA/TweetResultByRestId?variables=%7B%7D'), 'TweetResultByRestId');
+      assert.equal(twitterGraphqlOp('https://api.x.com/graphql/iWMJEy_rWIJ0kgAUcIY2Og/TweetDetail?variables=%7B%7D'), 'TweetDetail');
+      assert.equal(twitterGraphqlOp('https://api.x.com/graphql/cdlQRFp3jA0rkHZOQqZM7Q/ArticleByTweetId?variables=%7B%7D'), 'ArticleByTweetId');
+      assert.equal(twitterGraphqlOp('https://x.com/i/api/graphql/hash/ArticleByTweetId'), 'ArticleByTweetId');
+      assert.equal(twitterGraphqlOp('https://api.x.com/graphql/hash/UserTweets'), '');
+      assert.equal(isTwitterTweetUrl('https://api.x.com/graphql/hash/ArticleByTweetId?variables=x'), true);
+    });
+
+    test('回归：extractTweetFromResult reads the new tweet payload (rest_id, details.full_text, core user, counts, expanded t.co)', () => {
+      const tweet = extractTweetFromResult({
+        __typename: 'Tweet',
+        rest_id: '2133665154470683001',
+        legacy: { lang: 'en', entities: { urls: [{ expanded_url: 'https://x.com/i/article/2133660391771426816' }] } },
+        details: { full_text: 'So much is happening in AI. Some random musings, many probably wrong https://t.co/gwmKv0RS2r', created_at_ms: 1797540389000 },
+        url_entities: [{ url: 'https://t.co/gwmKv0RS2r', expanded_url: 'https://x.com/i/article/2133660391771426816' }],
+        core: { user_results: { result: { __typename: 'User', core: { name: 'Elad Gil', screen_name: 'eladgil' } } } },
+        counts: { favorite_count: 31068, retweet_count: 4774, reply_count: 1227, quote_count: 1800 },
+      });
+      assert.ok(tweet, 'new-shape tweet must not be dropped just because legacy.id_str/full_text are absent');
+      assert.equal(tweet.tweetId, '2133665154470683001');
+      assert.equal(tweet.author, 'Elad Gil');
+      assert.equal(tweet.screenName, 'eladgil');
+      assert.match(tweet.text, /So much is happening in AI\./);
+      assert.match(tweet.text, /https:\/\/x\.com\/i\/article\/2133660391771426816/, 'the t.co link must expand to the article URL');
+      assert.ok(!tweet.text.includes('https://t.co/'), 't.co short link must be replaced');
+      assert.equal(tweet.likes, 31068);
+      assert.equal(tweet.retweets, 4774);
+      assert.equal(tweet.replies, 1227);
+      assert.equal(tweet.quotes, 1800);
+      assert.equal(tweet.createdAt, '2026-12-17T20:46:29.000Z');
+    });
+
+    test('回归：extractTwitterTweet finds a TweetResultByRestId payload under data.tweet_result_by_rest_id', () => {
+      const data = { data: { tweet_result_by_rest_id: { rest_id: '77', result: {
+        __typename: 'Tweet', rest_id: '77',
+        legacy: { lang: 'en' }, details: { full_text: 'hello new shape' },
+        core: { user_results: { result: { core: { name: 'Alice', screen_name: 'alice' } } } },
+        counts: {},
+      } } } };
+      const tweet = extractTwitterTweet(data);
+      assert.ok(tweet);
+      assert.equal(tweet.tweetId, '77');
+      assert.equal(tweet.text, 'hello new shape');
+      assert.equal(tweet.author, 'Alice');
+    });
+
+    test('回归：extractTwitterArticle parses ArticleByTweetId content_state into Markdown and keeps pbs media only', () => {
+      const articleData = {
+        data: {
+          tweet_result_by_rest_id: {
+            rest_id: '99',
+            result: { article: { article_results: { result: {
+              title: 'AI 10X acceleration in 2027 ',
+              content_state: { blocks: [
+                { type: 'unstyled', text: 'Everything continues to accelerate in AI.' },
+                { type: 'header-two', text: 'Ramp into the singularity' },
+                { type: 'atomic', text: ' ' },
+                { type: 'unordered-list-item', text: 'Compute scale to train smaller' },
+                { type: 'unordered-list-item', text: 'Time to build faster' },
+                { type: 'ordered-list-item', text: 'Step one' },
+                { type: 'ordered-list-item', text: 'Step two' },
+                { type: 'block-quote', text: 'Quoted line' },
+              ] },
+              media_entities: [
+                { media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/HZxJ19GbcAAAbQT.jpg' } },
+                { media_info: { __typename: 'ApiVideo', original_img_url: 'https://pbs.twimg.com/media/vid.jpg' } },
+                { media_info: { __typename: 'ApiImage', original_img_url: 'https://evil.example/x.jpg' } },
+              ],
+              cover_media_results: { result: { media_info: { original_img_url: 'https://pbs.twimg.com/media/HZxNAuKaMAAj64X.jpg' } } },
+            } } } },
+          },
+        },
+      };
+      const article = extractTwitterArticle(articleData);
+      assert.ok(article, 'the article response must yield an article');
+      assert.equal(article.tweetId, '99');
+      assert.equal(article.title, 'AI 10X acceleration in 2027');
+      assert.equal(article.text, [
+        'Everything continues to accelerate in AI.',
+        '## Ramp into the singularity',
+        '- Compute scale to train smaller\n- Time to build faster',
+        '1. Step one\n2. Step two',
+        '> Quoted line',
+      ].join('\n\n'), 'content_state blocks must render headings/lists/quotes, skipping atomic media anchors');
+      assert.deepEqual(article.photos, [
+        'https://pbs.twimg.com/media/HZxNAuKaMAAj64X.jpg?name=large',
+        'https://pbs.twimg.com/media/HZxJ19GbcAAAbQT.jpg?name=large',
+      ], 'cover first, then image media entities; videos and non-pbs hosts dropped');
+      // plain_text fallback when content_state is absent (partial payloads)
+      const fallback = extractTwitterArticle({ data: { tweet_result_by_rest_id: { rest_id: '9', result: { article: { article_results: { result: { title: 'T', plain_text: 'Plain body' } } } } } } });
+      assert.equal(fallback.text, 'Plain body');
+    });
+
+    test('回归：被动拦截器把 TweetDetail 与 ArticleByTweetId 合并成同一条推文（两种到达顺序）', async () => {
+      const tweetUrl = 'https://api.x.com/graphql/hash/TweetDetail?variables=x';
+      const articleUrl = 'https://api.x.com/graphql/hash/ArticleByTweetId?variables=x';
+      const tweetPayload = { data: { threaded_conversation_with_injections_v2: { instructions: [{
+        type: 'TimelineAddEntries',
+        entries: [{ content: { itemContent: { itemType: 'TimelineTweet', tweet_results: { result: {
+          __typename: 'Tweet', rest_id: '99', legacy: { lang: 'en' },
+          details: { full_text: 'short https://t.co/abc' },
+          url_entities: [{ url: 'https://t.co/abc', expanded_url: 'https://x.com/i/article/1' }],
+          core: { user_results: { result: { core: { name: 'Elad Gil', screen_name: 'eladgil' } } } },
+          counts: { favorite_count: 31068 },
+        } } } } }],
+      }] } } };
+      const articlePayload = { data: { tweet_result_by_rest_id: { rest_id: '99', result: { article: { article_results: { result: {
+        title: 'AI 10X acceleration in 2027',
+        content_state: { blocks: [{ type: 'unstyled', text: 'Full article body.' }] },
+      } } } } } } };
+      const prev = globalThis.window;
+      const runOrder = async (first, second) => {
+        const sent = [];
+        const responses = new Map([[tweetUrl, tweetPayload], [articleUrl, articlePayload]]);
+        const fakeWindow = {
+          __browsaRelayToHost: (msg) => sent.push(msg),
+          location: { origin: 'https://x.com', pathname: '/eladgil/status/99' },
+          fetch: (url) => Promise.resolve({ clone: () => ({ json: async () => responses.get(url) }) }),
+        };
+        globalThis.window = fakeWindow;
+        assert.equal(installTwitterInterceptor(), true);
+        await fakeWindow.fetch(first);
+        await fakeWindow.fetch(second);
+        await new Promise((r) => setTimeout(r, 0));
+        return sent.map((m) => m.tweet);
+      };
+      try {
+        for (const [a, b] of [[tweetUrl, articleUrl], [articleUrl, tweetUrl]]) {
+          const tweets = await runOrder(a, b);
+          assert.ok(tweets.length >= 1, 'interceptor must publish');
+          const last = tweets[tweets.length - 1];
+          assert.equal(last.tweetId, '99');
+          assert.equal(last.author, 'Elad Gil');
+          assert.match(last.text, /short https:\/\/x\.com\/i\/article\/1/);
+          assert.equal(last.article.title, 'AI 10X acceleration in 2027');
+          assert.match(last.article.text, /Full article body\./);
+        }
+      } finally {
+        if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+      }
+    });
+
+    test('回归：extractArticleFromDom 读取 2026 X 文章 DOM（data-article-part 标记）', () => {
+      const { JSDOM } = require('jsdom');
+      const dom = new JSDOM(`<!doctype html><html><body><article>
+        <h1 data-article-part="title">AI 10X acceleration in 2027</h1>
+        <div data-article-part="body"><div data-article-body-html>
+          <p>Everything continues to accelerate in AI.</p>
+          <h3>Ramp into the singularity</h3>
+          <ul><li>First bullet</li><li>Second bullet</li></ul>
+          <p>Second <span>paragraph</span>.</p>
+          <img src="https://pbs.twimg.com/media/HZxJ19GbcAAAbQT.jpg?name=small">
+          <img src="https://pbs.twimg.com/profile_images/avatar.jpg">
+        </div></div>
+      </article></body></html>`);
+      const article = extractArticleFromDom(dom.window.document);
+      assert.ok(article, 'the article DOM markers must yield an article');
+      assert.equal(article.title, 'AI 10X acceleration in 2027');
+      assert.match(article.text, /Everything continues to accelerate in AI\./);
+      assert.match(article.text, /### Ramp into the singularity/);
+      assert.match(article.text, /- First bullet/);
+      assert.match(article.text, /Second paragraph\./);
+      assert.deepEqual(article.photos, ['https://pbs.twimg.com/media/HZxJ19GbcAAAbQT.jpg?name=medium'], 'rendered article images only, placeholder size upgraded');
+    });
+
+    test('回归：activeXFetch 在 state 与 tweet 测试 id 都缺失时从文章 DOM 兜底', async () => {
+      const { JSDOM } = require('jsdom');
+      const dom = new JSDOM(`<!doctype html><html><body><article>
+        <h1 data-article-part="title">AI 10X acceleration in 2027</h1>
+        <div data-article-part="body"><div data-article-body-html>
+          <p>Everything continues to accelerate in AI.</p>
+        </div></div>
+      </article></body></html>`);
+      const prev = globalThis.window;
+      globalThis.window = {
+        location: { pathname: '/eladgil/status/2133665154470683001' },
+        __INITIAL_STATE__: undefined,
+        document: dom.window.document,
+      };
+      try {
+        const result = await activeXFetch();
+        assert.ok(result, 'article DOM must be a usable extraction even without tweet state');
+        assert.equal(result.tweetId, '2133665154470683001');
+        assert.equal(result.screenName, 'eladgil');
+        assert.equal(result.text, '');
+        assert.equal(result.article.title, 'AI 10X acceleration in 2027');
+        assert.match(result.article.text, /Everything continues to accelerate in AI\./);
+      } finally {
+        if (prev === undefined) delete globalThis.window; else globalThis.window = prev;
+      }
+    });
+
+    // 2026-12-19 sweep: a photo tweet on the live new-shape payload attached as
+    // "Four more years. http://t.co/bAJE6Vom" with no photo — media moved to
+    // media_entities2 (legacy.entities.media is just {expanded_url} there) and
+    // the media short link stayed in the text.
+    test('回归：配图推文——media_entities2 的图片进 photos，媒体短链不残留（真实载荷形状）', () => {
+      const photoTweet = extractTweetFromResult({
+        __typename: 'Tweet', rest_id: '266031293945503744',
+        legacy: { lang: 'en', entities: { media: [{ expanded_url: 'https://x.com/BarackObama/status/266031293945503744/photo/1' }] } },
+        details: { full_text: 'Four more years. http://t.co/bAJE6Vom', created_at_ms: 1352261778000 },
+        url_entities: [],
+        media_entities2: [{
+          __typename: 'ApiMediaEntity', type: 'photo',
+          expanded_url: 'https://x.com/BarackObama/status/266031293945503744/photo/1',
+          indices: [17, 37], media_url_https: 'https://pbs.twimg.com/media/A7EiDWcCYAAZT1D.jpg',
+        }],
+        core: { user_results: { result: { core: { name: 'Barack Obama', screen_name: 'BarackObama' } } } },
+        counts: { favorite_count: 453575 },
+      });
+      assert.equal(photoTweet.text, 'Four more years.', 'the media t.co link goes once the photo itself is attached');
+      assert.deepEqual(photoTweet.photos, ['https://pbs.twimg.com/media/A7EiDWcCYAAZT1D.jpg?name=large']);
+
+      // A described link is expanded and survives next to a photo; only the media token goes.
+      const linkTweet = extractTweetFromResult({
+        __typename: 'Tweet', rest_id: '2', legacy: { lang: 'en' },
+        details: { full_text: 'Read this https://t.co/aaaa1111 https://t.co/bbbb2222' },
+        url_entities: [{ url: 'https://t.co/aaaa1111', expanded_url: 'https://example.com/post' }],
+        media_entities2: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/b.jpg' }],
+      });
+      assert.equal(linkTweet.text, 'Read this https://example.com/post');
+
+      // Video: nothing to attach, the media token still goes.
+      const videoTweet = extractTweetFromResult({
+        __typename: 'Tweet', rest_id: '3', legacy: { lang: 'en' },
+        details: { full_text: 'clip https://t.co/vvvv3333' }, url_entities: [],
+        media_entities2: [{ type: 'video', media_url_https: 'https://pbs.twimg.com/media/cover.jpg' }],
+      });
+      assert.equal(videoTweet.text, 'clip');
+      assert.deepEqual(videoTweet.photos, [], 'only photos attach');
+
+      // Legacy shape: extended_entities.media is the media list there.
+      const legacyTweet = extractTweetFromResult({
+        __typename: 'Tweet',
+        legacy: { id_str: '5', full_text: 'Old shape pic https://t.co/old1', extended_entities: { media: [{ type: 'photo', media_url_https: 'https://pbs.twimg.com/media/old.jpg' }] } },
+      });
+      assert.equal(legacyTweet.text, 'Old shape pic');
+      assert.deepEqual(legacyTweet.photos, ['https://pbs.twimg.com/media/old.jpg']);
+
+      // No media in the payload: an undescribed t.co stays — it is the only trace of the link.
+      const bareTweet = extractTweetFromResult({
+        __typename: 'Tweet', rest_id: '4', legacy: { lang: 'en' },
+        details: { full_text: 'link https://t.co/zzzz4444' }, url_entities: [], media_entities2: [],
+      });
+      assert.equal(bareTweet.text, 'link https://t.co/zzzz4444');
+    });
+
+    // 2026-12-19 sweep: the live ArticleByTweetId payload carried 32 LINK
+    // entities, 12 in-place figures and Bold spans — all dropped by a
+    // text-only block conversion (v0.45.4's reader path had kept the links as
+    // footnotes).
+    test('回归：X 长文——链接、加粗、原位图片按 Draft.js 实体还原进 Markdown', () => {
+      const text = articleTextFromContentState({
+        title: 'T',
+        media_entities: [
+          { media_id: '111', media_info: { __typename: 'ApiImage', original_img_url: 'https://pbs.twimg.com/media/AAA.jpg' } },
+          { media_id: '222', media_info: { __typename: 'ApiVideo', original_img_url: 'https://pbs.twimg.com/media/vid.jpg' } },
+        ],
+        content_state: {
+          blocks: [
+            { type: 'unstyled', text: 'See the launch post and the docs.', entity_ranges: [{ key: 0, offset: 8, length: 11 }, { key: 1, offset: 24, length: 8 }] },
+            { type: 'atomic', text: ' ', entity_ranges: [{ key: 2, offset: 0, length: 1 }] },
+            { type: 'atomic', text: ' ', entity_ranges: [{ key: 3, offset: 0, length: 1 }] },
+            { type: 'atomic', text: ' ' },
+            { type: 'ordered-list-item', text: 'Understanding gap. The world is behind.', inline_style_ranges: [{ offset: 0, length: 18, style: 'Bold' }] },
+            { type: 'unstyled', text: 'Label with an undescribed key', entity_ranges: [{ key: 9, offset: 0, length: 5 }] },
+          ],
+          entity_map: [
+            { key: '0', value: { type: 'LINK', data: { url: 'https://openai.com/index/chatgpt/' } } },
+            { key: '1', value: { type: 'LINK', data: { url: 'https://x.com/eladgil' } } },
+            { key: '2', value: { type: 'MEDIA', data: { media_items: [{ media_category: 'DraftTweetImage', media_id: '111' }] } } },
+            { key: '3', value: { type: 'MEDIA', data: { media_items: [{ media_category: 'DraftTweetImage', media_id: '222' }] } } },
+          ],
+        },
+      });
+      assert.equal(text, [
+        'See the [launch post](https://openai.com/index/chatgpt/) and [the docs](https://x.com/eladgil).',
+        '![图](https://pbs.twimg.com/media/AAA.jpg?name=large)',
+        '[图片]',
+        '1. **Understanding gap.** The world is behind.',
+        'Label with an undescribed key',
+      ].join('\n\n'));
+    });
+
+    test('回归：TweetDetail 2026-12 形状（__typename 代替 type/itemType）取到主推文', () => {
+      const tweet = extractTwitterTweet({ data: { threaded_conversation_with_injections_v2: { instructions: [
+        { __typename: 'TimelineClearCache' },
+        { __typename: 'TimelineAddEntries', entries: [
+          { entry_id: 'tweet-20', content: { __typename: 'TimelineTimelineItem', itemContent: { __typename: 'TimelineTweet', tweet_results: { result: {
+            __typename: 'Tweet', rest_id: '20', legacy: { lang: 'en' },
+            details: { full_text: 'just setting up my twttr' },
+            core: { user_results: { result: { core: { name: 'jack', screen_name: 'jack' } } } },
+          } } } } },
+          { entry_id: 'conversationthread-1', content: { __typename: 'TimelineTimelineModule', items: [{ item: { itemContent: { __typename: 'TimelineTweet', tweet_results: { result: { __typename: 'Tweet', rest_id: '177', details: { full_text: 'a reply' } } } } } }] } },
+        ] },
+        { __typename: 'TimelineTerminateTimeline', direction: 'Top' },
+      ] } } });
+      assert.ok(tweet, 'the new instruction/entry shape must be recognised (no TweetResultByRestId to lean on)');
+      assert.equal(tweet.tweetId, '20', 'the focused tweet is the direct entry, not a reply inside a module');
+      assert.equal(tweet.text, 'just setting up my twttr');
     });
   }
 }

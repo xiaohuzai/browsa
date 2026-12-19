@@ -826,7 +826,7 @@ async function init() {
     );
   }
   // Gated vendor warm-ups (2026-09-23 efficiency pass): instead of paying
-  // ~7MB of diagram-vendor parse + the 4.84MB pdf-inspector WASM compile on
+  // ~7MB of diagram-vendor parse + the 6.0MB pdf-inspector WASM compile on
   // EVERY panel open, warm each one on idle ONLY when this history shows the
   // user actually uses them (diagram fences / PDF attach traces — sniffed
   // during renderHistory above). A fresh or plain-text session warms nothing:

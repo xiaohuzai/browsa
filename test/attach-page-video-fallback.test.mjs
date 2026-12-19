@@ -201,10 +201,10 @@ test('YouTube Shorts page (/shorts/): active fallback must run', async () => {
   );
 });
 
-// X/Twitter variant: the passive interceptor never runs in MAIN world (chrome.runtime
-// is undefined there — same lesson as YouTube), so SITE_CACHES.twitter is never
-// populated and tweet pages would otherwise fall through to the generic DOM dump.
-// The active fallback must inject twitter-content-script.js on-demand and call
+// X/Twitter variant: reached when the passive cache has nothing for this tab
+// (page opened before the extension loaded, …) — a cache hit returns earlier.
+// Tweet pages would otherwise fall through to the generic DOM dump. The active
+// fallback must inject twitter-content-script.js on-demand and call
 // activeXFetch(), then synthesize the tweet conversation.
 test('X/Twitter active fallback: injects content script then calls activeXFetch and synthesizes the tweet', async () => {
   chromeMock.tabs.query = async () => [{ id: 3, url: 'https://x.com/jayair/status/2090596382306361380', title: 'Tweet' }];
@@ -239,6 +239,131 @@ test('X/Twitter active fallback: injects content script then calls activeXFetch 
   assert.match(joined, /Okay let me tell you about what is happening/, 'main tweet text must be in the attached content');
   assert.match(joined, /@jayair/, 'author handle must be in the attached content');
   assert.match(joined, /a reply/, 'the visible reply must be in the attached content');
+});
+
+// X Article regression (2026-12-19): the active path can yield an article-only
+// result (tweet text absent from the new page layout); an article body is
+// usable content and must not be rejected by the accept gate.
+test('回归：X active fallback accepts an article-only extraction (X Article page without tweet text)', async () => {
+  const url = 'https://x.com/eladgil/status/2133665154470683001';
+  chromeMock.tabs.query = async () => [{ id: 7, url, title: 'X Article' }];
+  chromeMock.tabs.get = async (id) => ({ id, url, title: 'X Article', favIconUrl: '' });
+  chromeMock.scripting.executeScript = async (opts) => {
+    executeScriptCalls.push(opts);
+    if (opts.files) return [{ result: undefined }];
+    const body = opts.func?.toString() || '';
+    if (body.includes('contentType') || body.includes('Readability') || body.includes('Turndown')) return [{ result: false }];
+    if (opts.func?.name === 'preExtractCleanup') return [{ result: {} }];
+    if (body.includes('activeXFetch')) {
+      return [{ result: {
+        tweetId: '2133665154470683001', text: '', author: '', screenName: 'eladgil',
+        likes: 0, retweets: 0, repliesCount: 0, quotes: 0,
+        article: {
+          title: 'AI 10X acceleration in 2027',
+          text: 'Everything continues to accelerate in AI. This is the full article body.',
+          photos: [],
+        },
+        replies: [],
+      } }];
+    }
+    return [{ result: { text: 'mock content', rawTextLength: 12, wasCapped: false } }];
+  };
+
+  executeScriptCalls = [];
+  const res = await handle({ type: 'ATTACH_PAGE', tabId: 7, mode: 'reader' }, { tab: { id: 7 } });
+  assert.equal(res.ok, true);
+  const history = await chromeMock.storage.local.get('history');
+  const joined = JSON.stringify(history);
+  assert.match(joined, /AI 10X acceleration in 2027/, 'the article title must be in the attached content');
+  assert.match(joined, /This is the full article body\./, 'the article body must be in the attached content');
+});
+
+// Passive cache regression: when the tweet response carries only the embedded
+// article preview (ArticleByTweetId response missed), the cache must not
+// short-circuit the active in-page article extraction.
+test('回归：缓存的文章推文只有预览时先走 active fallback 补全正文', async () => {
+  const url = 'https://x.com/eladgil/status/2133665154470683001';
+  chromeMock.tabs.query = async () => [{ id: 8, url, title: 'X Article' }];
+  chromeMock.tabs.get = async (id) => ({ id, url, title: 'X Article', favIconUrl: '' });
+  const cacheRes = await handle({
+    type: 'TWITTER_TWEET',
+    tweet: {
+      tweetId: '2133665154470683001',
+      text: 'So much is happening in AI. https://x.com/i/article/2133660391771426816',
+      author: 'Elad Gil', screenName: 'eladgil', likes: 5, retweets: 1, replies: 0, quotes: 0,
+      article: { title: 'AI 10X acceleration in 2027', text: 'preview only', partial: true },
+    },
+  }, { tab: { id: 8 } });
+  assert.equal(cacheRes.ok, true);
+  chromeMock.scripting.executeScript = async (opts) => {
+    executeScriptCalls.push(opts);
+    if (opts.files) return [{ result: undefined }];
+    const body = opts.func?.toString() || '';
+    if (body.includes('contentType') || body.includes('Readability') || body.includes('Turndown')) return [{ result: false }];
+    if (opts.func?.name === 'preExtractCleanup') return [{ result: {} }];
+    if (body.includes('activeXFetch')) {
+      return [{ result: {
+        tweetId: '2133665154470683001', text: '', author: '', screenName: 'eladgil',
+        likes: 0, retweets: 0, repliesCount: 0, quotes: 0,
+        article: { title: 'AI 10X acceleration in 2027', text: 'Everything continues to accelerate in AI. The real full article body.', photos: [] },
+        replies: [],
+      } }];
+    }
+    return [{ result: { text: 'mock content', rawTextLength: 12, wasCapped: false } }];
+  };
+
+  executeScriptCalls = [];
+  const res = await handle({ type: 'ATTACH_PAGE', tabId: 8, mode: 'reader' }, { tab: { id: 8 } });
+  assert.equal(res.ok, true);
+  assert.ok(executeScriptCalls.some((c) => String(c.func || '').includes('activeXFetch')),
+    'incomplete cached article must trigger the active fallback');
+  const history = await chromeMock.storage.local.get('history');
+  const joined = JSON.stringify(history);
+  assert.match(joined, /The real full article body\./, 'full article body from the in-page fallback must win over the cached preview');
+});
+
+// 2026-12-19 sweep: the in-page reader on the 2026-12 guest DOM returns the
+// article alone (no tweet markers → empty text/author/counts). Returning that
+// as-is dropped the tweet the passive cache already held — the attach lost the
+// tweet text, author and stats it had a moment earlier.
+test('回归：缓存推文 + 页内只读到文章时合并——缓存的正文/作者/计数保留，文章取页内全文', async () => {
+  const url = 'https://x.com/eladgil/status/2133665154470683001';
+  chromeMock.tabs.query = async () => [{ id: 9, url, title: 'X Article' }];
+  chromeMock.tabs.get = async (id) => ({ id, url, title: 'X Article', favIconUrl: '' });
+  await handle({
+    type: 'TWITTER_TWEET',
+    tweet: {
+      tweetId: '2133665154470683001',
+      text: 'So much is happening in AI. https://x.com/i/article/2133660391771426816',
+      author: 'Elad Gil', screenName: 'eladgil', likes: 31068, retweets: 4774, replies: 1227, quotes: 1800,
+      article: { title: 'AI 10X acceleration in 2027', text: 'preview only', partial: true },
+    },
+  }, { tab: { id: 9 } });
+  chromeMock.scripting.executeScript = async (opts) => {
+    executeScriptCalls.push(opts);
+    if (opts.files) return [{ result: undefined }];
+    const body = opts.func?.toString() || '';
+    if (body.includes('contentType') || body.includes('Readability') || body.includes('Turndown')) return [{ result: false }];
+    if (opts.func?.name === 'preExtractCleanup') return [{ result: {} }];
+    if (body.includes('activeXFetch')) {
+      return [{ result: {
+        tweetId: '2133665154470683001', text: '', author: '', screenName: 'eladgil',
+        likes: 0, retweets: 0, repliesCount: 0, quotes: 0,
+        article: { title: 'AI 10X acceleration in 2027', text: 'The real full article body.', photos: [] },
+        replies: [],
+      } }];
+    }
+    return [{ result: { text: 'mock content', rawTextLength: 12, wasCapped: false } }];
+  };
+
+  const res = await handle({ type: 'ATTACH_PAGE', tabId: 9, mode: 'reader' }, { tab: { id: 9 } });
+  assert.equal(res.ok, true);
+  const text = res.ctx.text;
+  assert.match(text, /So much is happening in AI\./, 'the cached tweet text is kept');
+  assert.match(text, /\*\*作者\*\*: Elad Gil @eladgil/, 'the cached author is kept');
+  assert.match(text, /31068 喜欢/, 'the cached stats are kept');
+  assert.match(text, /The real full article body\./, 'the in-page article body wins over the cached preview');
+  assert.ok(!text.includes('preview only'));
 });
 
 // Reddit variant: no passive interceptor exists (componentized SPA), so pages

@@ -31,7 +31,8 @@ selectors, update its entry here in the same commit.**
   `__playinfo__` CDN URLs (deadline-signed; refresh via WBI re-sign, don't
   reuse).
 - **GraphQL operation hashes rotate per deploy** — match the operation-name
-  path suffix only (Twitter `/TweetDetail`, `/TweetResultByRestId`).
+  path suffix only (Twitter `/TweetDetail`, `/TweetResultByRestId`,
+  `/ArticleByTweetId`; hosts `x.com`/`twitter.com`/`api.x.com`/`api.twitter.com`).
 - **MAIN world has no `chrome.runtime`** — no `onMessage`, no
   `sendMessage`; push data via `window.postMessage` channels (YouTube trigger
   pattern) or `chrome.runtime.sendMessage` is unreachable entirely.
@@ -67,7 +68,7 @@ to `chrome.storage.session` under `sc_<tabId>` across SW restarts) via
 | Dedao | `www.dedao.cn` | wide `/(content\|article)/(detail\|details)/` on `*.dedao.cn` (paths reverse-engineered from dedao-dl) | `DEDAO_ARTICLE` → `article` | {title, content (multi-field probe), author}; <50 chars discarded |
 | Geektime | `time.geekbang.org` | POST `time.geekbang.org/serv/v1/article` | `GEEKTIME_ARTICLE` → `article` | {title, text (HTML→`htmlToArticleText`, course figures kept as `![alt](//static001.geekbang.org/...)` — protocol-relative, resolved against the page base), summary, author}; rides the [图N] pipeline via caps (no Referer gate — verified open) |
 | Xueqiu | `xueqiu.com`, `www.xueqiu.com` | GET `stock.xueqiu.com/v5/stock/quote.json`; `/v4/statuses/show`, `/v4/user/statuses/show` | `XUEQIU_DATA` → `data` | stock quote or post {text, author, likes}; post text keeps images as markdown — inline `<img>` in place + `image_info_list[].filename` (→ `https://xqimg.imedao.com/<filename>`, same field RSSHub reads; CDN unverified against a live pic, fail-open); rides the [图N] pipeline via caps; premium fields need the user's login cookies (MAIN world fetch carries them) |
-| Twitter/X | `twitter.com`, `x.com` | GraphQL `.../TweetDetail`, `.../TweetResultByRestId` (suffix match); fallback `__INITIAL_STATE__.entities` + `[data-testid="tweet"]` DOM | `TWITTER_TWEET` → `tweet` | tweet {text, author, counts}; known: the in-page passive path's guard sits on `chrome.runtime` (absent in MAIN world) so it never populates — `activeXFetch` (SW `executeScript`) is the working path |
+| Twitter/X | `twitter.com`, `x.com` | GraphQL `.../TweetDetail`, `.../TweetResultByRestId`, `.../ArticleByTweetId` (suffix match; also `api.x.com`/`api.twitter.com`); DOM fallback `__INITIAL_STATE__.entities` + `[data-testid="tweet"]`, and the 2026 article page `[data-article-part="title"]` / `[data-article-part="body"]` / `[data-article-body-html]` | `TWITTER_TWEET` → `tweet` | tweet {text (links expanded, media t.co dropped), author, counts, photos} + merged X Article {title, text (content_state blocks → Markdown with links/Bold/in-place figures; plain_text fallback), cover, photos}; URL-only photos ride the [图N] pipeline via `ATTACH_MODE_CAPS.twitter.inlineImages`; passive fetch/XHR interceptor relays through site-relay; activeXFetch reads state/DOM; an article cached with only its preview triggers the active fallback, merged with the cached tweet |
 | Xiaoyuzhou | `www.xiaoyuzhoufm.com`, `xiaoyuzhoufm.com` | clone-all on `api.xiaoyuzhoufm.com` + `audioclip.oss-cn-shanghai.aliyuncs.com`, probe shapes | `XIAOYUZHOU_EPISODE` → `episode` | {title, podcast, shownotes, duration, mediaUrl, publishedAt} |
 
 HTML→text conversion for Zhihu/Geektime uses a detached DOM element (MAIN world
