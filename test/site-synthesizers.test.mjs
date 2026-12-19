@@ -9,7 +9,8 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { synthesizeSiteCache, synthesizeTwitterResult, synthesizeRedditResult, synthesizeYouTubeResult, synthesizeXiaoyuzhouResult, isXiaoyuzhouEpisodeUrl, twitterFromSyndication } from '../lib/site-synthesizers.js';
+import { synthesizeSiteCache, synthesizeTwitterResult, synthesizeRedditResult, synthesizeYouTubeResult, synthesizeXiaoyuzhouResult, isXiaoyuzhouEpisodeUrl, twitterFromSyndication, twitterArticleIncomplete } from '../lib/site-synthesizers.js';
+import { modeCaps } from '../lib/attach-modes.js';
 
 const fakeMeta = (url) => ({ url, title: 'Test', articleTitle: 'Test' });
 
@@ -195,13 +196,13 @@ test('synthesizeBilibiliResult: multi-page video labels the current P and render
   assert.ok(!single.text.includes('章节'));
 });
 
-test('synthesizeTwitterResult: photo URLs render as [图N] lines, fetched bytes render as a count', () => {
+test('synthesizeTwitterResult: URL-only photos render as Markdown images, fetched bytes render as a count', () => {
   const urlOnly = synthesizeTwitterResult({
     author: 'Alice', screenName: 'alice', text: 'hi', photos: ['https://pbs.twimg.com/media/a.jpg', 'https://pbs.twimg.com/media/b.jpg'],
   }, fakeMeta('https://x.com/a/status/1'));
   assert.ok(urlOnly.text.includes('## 配图'));
-  assert.ok(urlOnly.text.includes('[图1] https://pbs.twimg.com/media/a.jpg'));
-  assert.ok(urlOnly.text.includes('[图2] https://pbs.twimg.com/media/b.jpg'));
+  assert.ok(urlOnly.text.includes('![配图](https://pbs.twimg.com/media/a.jpg)'));
+  assert.ok(urlOnly.text.includes('![配图](https://pbs.twimg.com/media/b.jpg)'));
 
   const withBytes = synthesizeTwitterResult({
     author: 'Alice', screenName: 'alice', text: 'hi',
@@ -214,6 +215,67 @@ test('synthesizeTwitterResult: photo URLs render as [图N] lines, fetched bytes 
 
   const plain = synthesizeTwitterResult({ author: 'A', screenName: 'a', text: 'no photos' }, fakeMeta('https://x.com/a/status/1'));
   assert.ok(!plain.text.includes('配图'));
+});
+
+test('回归：synthesizeTwitterResult renders an X Article title/body/photos instead of only the one-line tweet + stats', () => {
+  const result = synthesizeTwitterResult({
+    author: 'Elad Gil', screenName: 'eladgil',
+    text: 'So much is happening in AI. Some random musings, many probably wrong https://x.com/i/article/2133660391771426816',
+    likes: 31068, retweets: 4774, repliesCount: 1227, quotes: 1800,
+    article: {
+      title: 'AI 10X acceleration in 2027',
+      text: 'Everything continues to accelerate in AI.\n\n## Ramp into the singularity\n\nNovember 2025 was arguably one of the most important moments.',
+      cover: 'https://pbs.twimg.com/media/HZxNAuKaMAAj64X.jpg?name=large',
+      photos: ['https://pbs.twimg.com/media/HZxNAuKaMAAj64X.jpg?name=large'],
+    },
+  }, fakeMeta('https://x.com/eladgil/status/2133665154470683001'));
+  assert.equal(result.mode, 'twitter');
+  assert.match(result.text, /## 文章：AI 10X acceleration in 2027/);
+  assert.match(result.text, /Everything continues to accelerate in AI\./);
+  assert.match(result.text, /## Ramp into the singularity/);
+  assert.match(result.text, /## 文章：AI 10X acceleration in 2027\n\n!\[封面\]\(https:\/\/pbs\.twimg\.com\/media\/HZxNAuKaMAAj64X\.jpg\?name=large\)/,
+    'the cover image sits under the article heading');
+  assert.equal(result.articleTitle, 'AI 10X acceleration in 2027', 'the article title names the attached entry');
+  assert.equal(result.articleByline, 'Elad Gil');
+});
+
+// 2026-12-19 sweep: URL-only photos were emitted as bare `[图N] url` lines the
+// model cannot open, and the twitter mode had no inlineImages cap — so a
+// photo tweet attached without its photo (v0.45.4's reader path had carried it).
+test('回归：URL-only 配图写成 Markdown 图片交给 [图N] 管线；正文已引用的文章配图与封面不重复列', () => {
+  assert.equal(modeCaps('twitter').inlineImages, true, 'the twitter mode must hand its Markdown images to the [图N] pipeline');
+
+  const photo = synthesizeTwitterResult({
+    author: 'Barack Obama', screenName: 'BarackObama', text: 'Four more years.',
+    photos: ['https://pbs.twimg.com/media/A7EiDWcCYAAZT1D.jpg?name=large'],
+  }, fakeMeta('https://x.com/BarackObama/status/266031293945503744'));
+  assert.ok(photo.text.includes('## 配图\n\n![配图](https://pbs.twimg.com/media/A7EiDWcCYAAZT1D.jpg?name=large)'));
+  assert.ok(!/\[图\d+\] https?:/.test(photo.text), 'no bare URL lines the model cannot open');
+
+  // Article figures already sit in the body Markdown, the cover under the
+  // heading — neither is listed a second time.
+  const article = synthesizeTwitterResult({
+    author: 'A', screenName: 'a', text: 't',
+    article: {
+      title: 'T', cover: 'https://pbs.twimg.com/media/cover.jpg?name=large',
+      text: 'Intro.\n\n![图](https://pbs.twimg.com/media/fig1.jpg?name=large)\n\nMore.',
+      photos: ['https://pbs.twimg.com/media/cover.jpg?name=large', 'https://pbs.twimg.com/media/fig1.jpg?name=large', 'https://pbs.twimg.com/media/fig2.jpg?name=large'],
+    },
+    photos: ['https://pbs.twimg.com/media/tweet.jpg?name=large'],
+  }, fakeMeta('https://x.com/a/status/1'));
+  assert.equal((article.text.match(/cover\.jpg/g) || []).length, 1, 'cover referenced once');
+  assert.equal((article.text.match(/fig1\.jpg/g) || []).length, 1, 'in-place figure referenced once');
+  const list = article.text.slice(article.text.indexOf('## 配图'));
+  assert.match(list, /!\[配图\]\(https:\/\/pbs\.twimg\.com\/media\/tweet\.jpg\?name=large\)/);
+  assert.match(list, /!\[配图\]\(https:\/\/pbs\.twimg\.com\/media\/fig2\.jpg\?name=large\)/, 'an unreferenced article figure is still listed');
+});
+
+test('回归：twitterArticleIncomplete 识别只带预览/链接的文章推文，完整正文放行', () => {
+  assert.equal(twitterArticleIncomplete({ text: 'see https://x.com/i/article/123', article: { title: 'T', text: 'preview', partial: true } }), true,
+    'embedded preview article must be treated as incomplete');
+  assert.equal(twitterArticleIncomplete({ text: 'see https://x.com/i/article/123' }), true, 'link without an article body is incomplete');
+  assert.equal(twitterArticleIncomplete({ text: 'tweet', article: { title: 'T', text: 'full body' } }), false, 'full article body passes');
+  assert.equal(twitterArticleIncomplete({ text: 'ordinary tweet https://x.com/someone/status/1' }), false, 'a normal tweet is not an article');
 });
 
 test('synthesizeRedditResult: gallery bytes ride the result as imageBase64List (URL-only stays list-only)', () => {
