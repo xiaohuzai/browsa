@@ -42,22 +42,29 @@ async function loadSiblingFn(name, file = join(ROOT, 'lib/page-extractor.js')) {
 async function runCleanup(html, setup) {
   const fnBody = await loadSiblingFn('preExtractCleanup');
   const dom = new JSDOM(html, { url: 'https://example.com/' });
-  if (setup) setup(dom);
   const scrollToCalls = [];
+  const scrollBehaviors = [];
   const paintSuppressedAtScroll = [];
+  const win = {
+    scrollY: 0,
+    scrollTo: (x, y) => {
+      // Both forms: scrollTo({ left, top, behavior }) and scrollTo(x, y).
+      const o = typeof x === 'object' && x !== null ? x : { left: x, top: y };
+      scrollToCalls.push([o.left, o.top]);
+      scrollBehaviors.push(o.behavior);
+      paintSuppressedAtScroll.push(dom.window.document.documentElement.style.opacity);
+    },
+  };
+  // setup receives the fake window: a test can add what a real page world has
+  // (innerHeight, getComputedStyle, requestAnimationFrame) or wrap scrollTo.
+  if (setup) setup(dom, win);
   const ctx = vm.createContext({
     document: dom.window.document,
-    window: {
-      scrollY: 0,
-      scrollTo: (x, y) => {
-        scrollToCalls.push([x, y]);
-        paintSuppressedAtScroll.push(dom.window.document.documentElement.style.opacity);
-      },
-    },
+    window: win,
     setTimeout,
   });
   const result = await vm.runInContext(`${fnBody}\npreExtractCleanup()`, ctx);
-  return { result, scrollToCalls, paintSuppressedAtScroll, dom };
+  return { result, scrollToCalls, scrollBehaviors, paintSuppressedAtScroll, dom };
 }
 
 test('preExtractCleanup: clicks an accept button inside a recognized cookie-banner container', async () => {
@@ -194,6 +201,258 @@ test('preExtractCleanup: resolves promptly even when scrollHeight never grows (j
   // after the first round -- this must not run anywhere near the full
   // 3.5s budget (which would indicate the loop isn't exiting early).
   assert.ok(elapsed < 2000, `expected an early exit on no-growth, took ${elapsed}ms`);
+});
+
+// --- Scroll-reveal sweep ----------------------------------------------------
+// antmicro.com/platforms/renode (2026-12-18): 32 blocks / 15.9K chars sit at
+// opacity:0 below the fold until an IntersectionObserver scrolls them in.
+// extractInPageWorld rightly strips still-transparent text, so reader mode
+// returned 797 of ~7.4K chars -- the lazy-load round jumps straight to the
+// bottom and back, so nothing in between ever entered the viewport.
+
+// A reveal-on-scroll page world for jsdom. The fake scrollTo stands in for
+// the page's observer: it reveals every .reveal block the viewport then
+// fully contains. getBoundingClientRect answers viewport-relative, as the
+// real API does (document position minus scrollY). With `smooth` the viewport
+// eases toward each target instead of jumping, as under scroll-behavior:
+// smooth -- only a scrollTo that asks for behavior:'instant' jumps.
+function revealPageWorld(dom, win, { scrollY = 0, withRaf = true, smooth = false } = {}) {
+  win.scrollY = scrollY;
+  win.innerHeight = 800;
+  win.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+  // Frame-based ticks: counted so a test can tell the sweep waited for frames
+  // (fast enough to fit the budget) rather than a fixed sleep per step.
+  win.rafCalls = 0;
+  if (withRaf) win.requestAnimationFrame = (cb) => { win.rafCalls++; setTimeout(() => cb(performance.now()), 0); };
+  const docTop = (el) => Number(el.dataset.top);
+  const height = (el) => Number(el.dataset.h || 200);
+  for (const el of dom.window.document.querySelectorAll('.reveal')) {
+    el.getBoundingClientRect = () => ({ top: docTop(el) - scrollY, bottom: docTop(el) - scrollY + height(el) });
+  }
+  const orig = win.scrollTo;
+  let pos = scrollY; // where the viewport really is
+  win.scrollTo = (a, b) => {
+    const o = typeof a === 'object' && a !== null ? a : { left: a, top: b };
+    orig(o.left, o.top);
+    const forcedInstant = o.behavior === 'instant';
+    win.scrolledInstantly = [...(win.scrolledInstantly || []), forcedInstant];
+    pos = smooth && !forcedInstant ? pos + (o.top - pos) * 0.3 : o.top;
+    for (const el of dom.window.document.querySelectorAll('.reveal')) {
+      // A permanently transparent overlay (data-static) never reveals --
+      // not even when the position restore puts it back inside the viewport.
+      if (el.dataset.static) continue;
+      if (docTop(el) >= pos && docTop(el) + height(el) <= pos + 800) el.style.opacity = '1';
+    }
+  };
+}
+
+const revealBlock = (i, top, { h = 200, isStatic = false } = {}) =>
+  `<section class="reveal" data-top="${top}" data-h="${h}"${isStatic ? ' data-static="1"' : ''} style="opacity:0"><p>Block ${i}: ${'scroll-reveal body text that a reader must see. '.repeat(8)}</p></section>`;
+const revealOpacity = (dom) => Array.from(dom.window.document.querySelectorAll('.reveal')).map((el) => el.style.opacity);
+
+// The actions object is created inside the vm context, so its objects carry
+// that realm's Object.prototype and strict deepEqual rejects them as
+// "same structure but not reference-equal" -- compare field by field.
+function assertSweep(result, candidates, steps) {
+  assert.ok(result.revealSweep, 'the reveal gate must fire');
+  assert.equal(result.revealSweep.candidates, candidates);
+  assert.equal(result.revealSweep.steps, steps);
+}
+
+test('preExtractCleanup: reveal-on-scroll page — each transparent below-the-fold block is swept through the viewport and revealed', async () => {
+  // Attached from scrollY=1000: the block at 1500 is already inside the
+  // viewport, where it stays transparent for good (an inactive carousel
+  // slide) -- not a candidate; 2200/2900/3600/4300 are. Spots must be read as
+  // document coordinates -- viewport-relative ones would be wrong the moment
+  // the sweep scrolls.
+  const html = `<!doctype html><html><body><h1>Hero</h1>
+    ${revealBlock(0, 1500, { isStatic: true })}${revealBlock(1, 2200)}${revealBlock(2, 2900)}${revealBlock(3, 3600)}${revealBlock(4, 4300)}
+  </body></html>`;
+  let win;
+  const { result, scrollToCalls, paintSuppressedAtScroll, dom } = await runCleanup(html, (dom, w) => { win = w; revealPageWorld(dom, w, { scrollY: 1000 }); });
+  assertSweep(result, 4, 4);
+  assert.deepEqual(revealOpacity(dom), ['0', '1', '1', '1', '1'],
+    'every swept block must be revealed; the transparent block already inside the viewport is not the sweep\'s business');
+  // One anchored jump per block: its top minus 30% of the viewport height.
+  assert.deepEqual(scrollToCalls.slice(0, 4).map((c) => c[1]), [1960, 2660, 3360, 4060]);
+  // Three frames per step. A 90ms sleep per step also "works" but needs
+  // ~5 frames each and ran out of budget on the reported page.
+  assert.ok(win.rafCalls >= 12, `the sweep must wait on animation frames, saw ${win.rafCalls} rAF calls`);
+  // Every positioning scroll runs while the page is paint-suppressed; only
+  // the position restore comes after the suppression is lifted.
+  assert.ok(paintSuppressedAtScroll.slice(0, -1).every((o) => o === '0'), 'every scroll happens while the page is paint-suppressed');
+  assert.deepEqual(scrollToCalls[scrollToCalls.length - 1], [0, 1000], 'the user\'s scroll position is restored');
+  assert.equal(dom.window.document.documentElement.style.opacity, '', 'paint suppression is lifted afterwards');
+});
+
+test('preExtractCleanup: a reveal candidate taller than 70% of the viewport is bottom-aligned so it is fully visible', async () => {
+  // An observer waiting for 100% visibility never fires on a partly clipped
+  // element. Parked at the usual 30% mark, the 650px block would run 50px past
+  // the viewport's bottom edge (240 + 650 > 800); bottom-aligned it fits.
+  const html = `<!doctype html><html><body><h1>Hero</h1>${revealBlock(0, 2000, { h: 650 })}${revealBlock(1, 4000)}</body></html>`;
+  const { result, scrollToCalls, dom } = await runCleanup(html, (dom, win) => revealPageWorld(dom, win));
+  assertSweep(result, 2, 2);
+  assert.deepEqual(scrollToCalls.slice(0, 2).map((c) => c[1]), [1850, 3760]);
+  assert.deepEqual(revealOpacity(dom), ['1', '1']);
+});
+
+test('preExtractCleanup: a block whose top is inside the viewport but whose bottom is clipped gets a step of its own', async () => {
+  // The first sweep version treated every candidate with its top inside the
+  // current viewport as covered. On antmicro.com the last two blog cards sat
+  // 8px past the viewport's bottom edge that way, their observer never fired,
+  // and the section was lost on every attach.
+  const html = `<!doctype html><html><body><h1>Hero</h1>${revealBlock(0, 2200)}${revealBlock(1, 2700)}</body></html>`;
+  const { result, scrollToCalls, dom } = await runCleanup(html, (dom, win) => revealPageWorld(dom, win));
+  assertSweep(result, 2, 2);
+  // 1960 covers the first block only; the second needs 2460 to be fully inside.
+  assert.deepEqual(scrollToCalls.slice(0, 2).map((c) => c[1]), [1960, 2460]);
+  assert.deepEqual(revealOpacity(dom), ['1', '1']);
+});
+
+test('preExtractCleanup: candidates that fit in one viewport share a single step', async () => {
+  // Each step costs three frames out of a fixed budget; skipping what the
+  // current viewport already covers is what keeps a long page inside it.
+  const html = `<!doctype html><html><body><h1>Hero</h1>${revealBlock(0, 2200)}${revealBlock(1, 2500)}${revealBlock(2, 4300)}</body></html>`;
+  const { result, scrollToCalls, dom } = await runCleanup(html, (dom, win) => revealPageWorld(dom, win));
+  assertSweep(result, 3, 2);
+  // Parked at 1960 the viewport spans 1960-2760: both the 2200 and the 2500 block are inside.
+  assert.deepEqual(scrollToCalls.slice(0, 2).map((c) => c[1]), [1960, 4060]);
+  assert.deepEqual(revealOpacity(dom), ['1', '1', '1']);
+});
+
+test('preExtractCleanup: transparent panels that are also display:none or visibility:hidden are not reveal candidates', async () => {
+  // opacity:0 alone makes a candidate; a panel that is display:none or
+  // visibility:hidden on top of it can never reveal, so a sweep would only
+  // burn the budget. The viewport-relative rects here place them below the
+  // fold on purpose.
+  const html = `<!doctype html><html><body><h1>Hero</h1>
+    <section class="reveal" data-top="2000" style="display:none;opacity:0"><p>${'Collapsed menu entry. '.repeat(30)}</p></section>
+    <section class="reveal" data-top="2600" style="visibility:hidden;opacity:0"><p>${'Hidden panel content. '.repeat(30)}</p></section>
+  </body></html>`;
+  const { result, scrollToCalls } = await runCleanup(html, (dom, win) => revealPageWorld(dom, win));
+  assert.equal(scrollToCalls.length, 0, 'hidden panels must not move the page');
+  assert.equal(result.revealSweep, undefined);
+});
+
+test('preExtractCleanup: on a scroll-behavior:smooth page every block is still revealed, the position restored at once, and the page\'s own styles left alone', async () => {
+  // A smooth page animates each scrollTo; steps that wait only three frames
+  // then find the viewport short of the candidate and nothing reveals
+  // (measured on antmicro.com/platforms/renode: 4978 of 7448 chars, and the
+  // page left 8374px down). Every scroll must ask for instant scrolling:
+  // forcing it with an inline scroll-behavior override works for the sweep,
+  // but the restore then erases a declaration the page put on <html> itself
+  // (seen live: the page's own smooth fell back to auto after the cleanup).
+  const html = `<!doctype html><html style="scroll-behavior:smooth"><body><h1>Hero</h1>${revealBlock(0, 2200)}${revealBlock(1, 2900)}${revealBlock(2, 3600)}${revealBlock(3, 4300)}</body></html>`;
+  let win;
+  const { result, scrollToCalls, dom } = await runCleanup(html, (dom, w) => { win = w; revealPageWorld(dom, w, { smooth: true }); });
+  assertSweep(result, 4, 4);
+  assert.deepEqual(revealOpacity(dom), ['1', '1', '1', '1']);
+  assert.deepEqual(scrollToCalls.slice(0, 4).map((c) => c[1]), [1960, 2660, 3360, 4060], 'the viewport must be exactly where each step parks it');
+  const instant = win.scrolledInstantly;
+  assert.ok(instant.every(Boolean), 'every scroll of the phase, the position restore included, must be issued under instant scrolling');
+  assert.deepEqual(scrollToCalls[scrollToCalls.length - 1], [0, 0], "the user's scroll position is restored");
+  const pageRoot = dom.window.document.documentElement;
+  assert.equal(pageRoot.style.getPropertyValue('scroll-behavior'), 'smooth', "the page's own inline scroll-behavior is the page's to keep");
+  assert.equal(pageRoot.style.opacity, '', 'paint suppression is lifted afterwards');
+});
+
+test('preExtractCleanup: a page scrolled sideways is swept from the left edge and restored on both axes', async () => {
+  // Seen live on antmicro.com/platforms/renode, started 300px across: swept
+  // at that offset two extra blocks never revealed (a shifted viewport clips
+  // them, and an observer waiting for full visibility does not fire); swept
+  // from the left edge they did. Either way the old restore dropped the
+  // horizontal position to 0.
+  const html = `<!doctype html><html><body>
+    <main><img loading="lazy" src="https://example.com/pic.jpg"><p>Article.</p></main>
+  </body></html>`;
+  const { scrollToCalls } = await runCleanup(html, (dom, win) => { win.scrollX = 240; });
+  assert.ok(scrollToCalls.length >= 1, 'a page with lazy-load signals must still be scrolled');
+  assert.deepEqual(scrollToCalls[scrollToCalls.length - 1], [240, 0], 'the restore must put both axes back where the user had them');
+  assert.ok(scrollToCalls.slice(0, -1).every(([left]) => left === 0),
+    `the sweep must run from the left edge: ${JSON.stringify(scrollToCalls)}`);
+});
+
+test('preExtractCleanup: every scroll of the phase asks for instant scrolling, on a plain lazy page too', async () => {
+  // The reveal test above covers the sweep steps; this one the lazy-load
+  // rounds and the restore, which a positional scrollTo would let the page's
+  // scroll-behavior animate.
+  const html = `<!doctype html><html><body>
+    <main><img loading="lazy" src="https://example.com/pic.jpg"><p>Article.</p></main>
+  </body></html>`;
+  const { scrollToCalls, scrollBehaviors } = await runCleanup(html);
+  assert.ok(scrollToCalls.length >= 1, 'a page with lazy-load signals must still be scrolled');
+  assert.ok(scrollBehaviors.every((b) => b === 'instant'),
+    `no scroll may fall back to the page's scroll-behavior: ${JSON.stringify(scrollBehaviors)}`);
+});
+
+test('preExtractCleanup: a collapsed zero-size panel at opacity:0 is not a reveal candidate (it opens on a click, never on scroll)', async () => {
+  // Accordion and tab content collapsed to max-height:0 often sits at opacity:0
+  // too and still carries its full text, below the fold. Scrolling to it
+  // reveals nothing; before the sweep existed such a page did not scroll at
+  // all, so sweeping would be pure cost.
+  const html = `<!doctype html><html><body><h1>Hero</h1>
+    <section class="reveal" data-top="2000" style="opacity:0"><p>${'Collapsed answer body. '.repeat(30)}</p></section>
+  </body></html>`;
+  const { result, scrollToCalls } = await runCleanup(html, (dom, win) => {
+    revealPageWorld(dom, win);
+    for (const el of dom.window.document.querySelectorAll('.reveal')) {
+      el.getBoundingClientRect = () => ({ top: Number(el.dataset.top), bottom: Number(el.dataset.top), width: 0, height: 0 });
+    }
+  });
+  assert.equal(scrollToCalls.length, 0, 'a collapsed panel must not move the page');
+  assert.equal(result.revealSweep, undefined);
+});
+
+test('preExtractCleanup: no reveal sweep while the document is hidden (a background tab gets no frames and no observer callbacks)', async () => {
+  // The pagination walker and the interaction copy run the cleanup in a tab
+  // they opened with active:false. There a sweep reveals nothing — seen live
+  // with the real extension: every candidate still transparent afterwards —
+  // and, timers being throttled in the background, only spends the budget
+  // the lazy-load round still needs. jsdom reports "pristine" unless told
+  // otherwise; the other reveal tests run under that, i.e. as a visible page.
+  const html = `<!doctype html><html><body><h1>Hero</h1><main><img loading="lazy" src="https://example.com/pic.jpg">${revealBlock(0, 2200)}${revealBlock(1, 2900)}</main></body></html>`;
+  let win;
+  const { result, scrollToCalls, dom } = await runCleanup(html, (dom, w) => {
+    win = w;
+    Object.defineProperty(dom.window.document, 'visibilityState', { value: 'hidden', configurable: true });
+    revealPageWorld(dom, w);
+  });
+  assert.equal(result.revealSweep, undefined, 'a hidden document must not be swept');
+  assert.equal(win.rafCalls, 0, 'no animation frame may be waited for');
+  // The lazy-load signal still scrolls, exactly as before the sweep existed:
+  // one round (jsdom's scrollHeight never grows) and the restore.
+  assert.ok(scrollToCalls.length >= 1 && scrollToCalls.length <= 4,
+    `only the lazy-load round may scroll: ${JSON.stringify(scrollToCalls)}`);
+  assert.deepEqual(revealOpacity(dom), ['0', '0']);
+});
+
+test('preExtractCleanup: a throwing reveal detection never blocks the cleanup (fail-open)', async () => {
+  const html = `<!doctype html><html><body><h1>Hero</h1>${revealBlock(0, 2200)}</body></html>`;
+  const { result, scrollToCalls } = await runCleanup(html, (dom, win) => {
+    win.getComputedStyle = () => { throw new Error('hostile DOM'); };
+  });
+  assert.deepEqual(Object.keys(result).sort(), ['cookieDismissed', 'expandedCount', 'scrolledRounds']);
+  assert.equal(scrollToCalls.length, 0);
+});
+
+test('preExtractCleanup: the reveal sweep still completes without requestAnimationFrame (fixed-step fallback)', async () => {
+  const html = `<!doctype html><html><body><h1>Hero</h1>${revealBlock(0, 1000)}${revealBlock(1, 2200)}</body></html>`;
+  const { result, dom } = await runCleanup(html, (dom, win) => revealPageWorld(dom, win, { withRaf: false }));
+  assertSweep(result, 2, 2);
+  assert.deepEqual(revealOpacity(dom), ['1', '1']);
+});
+
+test('preExtractCleanup: transparent text does not trigger a sweep when it is too little, or already inside the viewport', async () => {
+  const tiny = `<!doctype html><html><body><h1>Hero</h1><section class="reveal" data-top="2000" style="opacity:0"><p>Back to top</p></section></body></html>`;
+  const a = await runCleanup(tiny, (dom, win) => revealPageWorld(dom, win));
+  assert.equal(a.scrollToCalls.length, 0, 'a tiny transparent control below the fold (a back-to-top button) must not move the page');
+  assert.equal(a.result.revealSweep, undefined, 'and must not be reported as a sweep');
+
+  const overlay = `<!doctype html><html><body><h1>Hero</h1>${revealBlock(0, 300)}</body></html>`;
+  const b = await runCleanup(overlay, (dom, win) => revealPageWorld(dom, win));
+  assert.equal(b.scrollToCalls.length, 0, 'transparent text intersecting the viewport is a permanently hidden overlay (an inactive carousel slide), not a reveal candidate');
+  assert.deepEqual(Object.keys(b.result).sort(), ['cookieDismissed', 'expandedCount', 'scrolledRounds'],
+    'the base result shape must not grow keys on a page the sweep skipped');
 });
 
 test('preExtractCleanup: does NOT expand controls inside chrome regions (nav/header/footer)', async () => {
