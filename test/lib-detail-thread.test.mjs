@@ -1107,3 +1107,48 @@ test('追问按钮：锚定支持时挂零尺寸锚元素，隐藏时一并移�
   assert.equal(document.querySelector('.selection-ask-anchor'), null, '锚元素随按钮一并移除');
   assert.equal(document.querySelector('.selection-ask-btn'), null);
 });
+
+// ─── 回归（2026-12-19，用户报告：追问按钮始终在左上角）─────────────────────
+// 症状是布局结果，jsdom 没有布局，所以钉的是会让 Chrome 把按钮放回静态位置
+// （左上角）的两个契约。v0.45.3 起带着这个缺陷五周，测试一直是绿的——两条
+// 都没被钉住。
+// 1. 锚元素必须在 DOM 顺序上先于按钮：元素只能锚定排在它之后的被定位元素，
+//    否则 anchor() 退化成 auto。Chrome 159 实测：只调换这两个 appendChild 的
+//    先后，按钮就从 (0,0) 回到选区下方。
+// 2. 样式表两端必须是同一个锚名：anchor-name 与 position-anchor 各改一半，
+//    症状与 1 完全相同。
+
+test('回归：追问按钮落在左上角——锚元素先于按钮入 DOM（首显与重建后），样式表两端指向同一个锚名', async () => {
+  hideSelectionAskBtn();
+  stubRangeRect();
+  const anchorSupported = dom.window.CSS.supports('anchor-name: --x')
+    && dom.window.CSS.supports('position-anchor: --x');
+  assert.ok(anchorSupported,
+    '这条回归要走锚定路径；运行环境若不再认这两个属性，改为在 import 前显式打桩 CSS.supports');
+
+  const bubble = makeFigureBubble('<p>regression text</p>', 'regression text');
+  const anchorPrecedesButton = (anchor, btn) => !!anchor && !!btn
+    && !!(anchor.compareDocumentPosition(btn) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING);
+  // 第二轮：两个节点每次显示都重新创建，顺序得在重建后依然成立
+  for (const round of [1, 2]) {
+    selectInside(bubble.querySelector('p'));
+    await mouseupSelection();
+    const anchor = document.querySelector('.selection-ask-anchor');
+    const btn = document.querySelector('.selection-ask-btn');
+    assert.ok(anchorPrecedesButton(anchor, btn),
+      `第 ${round} 次选择：锚元素在 DOM 顺序上必须先于按钮，否则浏览器不采纳这个锚`);
+    hideSelectionAskBtn();
+  }
+
+  const css = readFileSync(fileURLToPath(new URL('../sidepanel.css', import.meta.url)), 'utf8');
+  const anchorRule = (css.match(/\.selection-ask-anchor\s*\{([^}]*)\}/) || [])[1];
+  const anchoredRule = (css.match(/\.selection-ask-btn\.anchored\s*\{([^}]*)\}/) || [])[1];
+  assert.ok(anchorRule && anchoredRule, '锚元素规则与 .anchored 规则都要存在（JS 靠这两个类名接线）');
+  const declared = (rule, prop) => (rule.match(new RegExp(`(?:^|;)\\s*${prop}\\s*:\\s*(--[\\w-]+)`)) || [])[1];
+  const anchorName = declared(anchorRule, 'anchor-name');
+  const positionAnchor = declared(anchoredRule, 'position-anchor');
+  assert.ok(anchorName, '锚元素规则要声明 anchor-name');
+  assert.ok(positionAnchor, '.anchored 规则要声明 position-anchor');
+  assert.equal(positionAnchor, anchorName,
+    '按钮定位用的锚名必须就是锚元素声明的那个，否则按钮落回静态位置');
+});
