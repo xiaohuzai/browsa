@@ -8,7 +8,7 @@ browsa — Chrome MV3 侧栏 AI 聊天扩展（页面附加 / 多 provider LLM /
 - **本文件（根）**：全局命令、架构一页、P0 不变量索引、文档/发布纪律。每个会话都会加载它——保持小。
 - **嵌套文件**（agents.md 规范：就近优先，改哪个子系统前先读它那个）：
   - `lib/handlers/AGENTS.md` — SW 核心：消息路由、回合/流所有权、协议层、存储契约、Provider 接入、附加/抽取/ASR 管线
-  - `lib/sidepanel/AGENTS.md` — 面板：渲染管线（mermaid/echarts/markmap/dot/smiles/katex）、32 个 UI 模块、追问卡、会话抽屉
+  - `lib/sidepanel/AGENTS.md` — 面板：渲染管线（mermaid/echarts/markmap/dot/smiles/katex）、37 个 UI 模块、追问卡、会话抽屉
   - `lib/content-scripts/AGENTS.md` — MAIN world 站点脚本、站点快路径、划词条
   - `test/AGENTS.md` — 测试基建规则
 - **冲突规则：AGENTS.md 裁决 > wiki 解释**——wiki 与裁决冲突时改 wiki。
@@ -45,7 +45,7 @@ sidepanel.js  ←  subChatPort (browsa-subchat, opened fresh per send)  ←  bac
 - 响应信封：多数成功 `{ ok: true, data }` / 抛错 `{ ok: false, error, code, hint }`。**只有本身返回内层 `{ok,…}` 的 handler（如 APPROVAL_RESPOND/CLARIFY_RESPOND）才读 `res.data.ok`**；直接 throw 的（如 CHAT）读外层 `res.ok`——先看该 case 实际是哪种。`LOAD_SESSION` 未命中返回 **-1**（0 是合法空会话长度）。
 - `lib/storage.js` 包 chrome.storage.local；history 是全局扁平数组（非 per-tab）。`getAll()` 只读固定键表 `GET_ALL_KEYS`（**不是** `get(null)`）；新键要让 getAll 消费者看到必须进表。
 - MV3 要点：SW 睡后模块级 Map 全重置（持久状态走 chrome.storage.session/local）；SW 内 setTimeout 不可靠（用 alarms）；`browsa-nav` 断开 1s 重连（监听器必须重挂，见 `connectNavPort()` 模式）；`browsa-chat`/`browsa-subchat` 每回合新开 + HELLO→ACK 握手（勿改成长连）。
-- 模块地图：`lib/handlers/*`（SW case 体）/ `lib/sidepanel/*`（32 模块 + 3 worker）/ `lib/content-scripts/*`（MAIN world 站点脚本 + ISOLATED 划词条 + site-relay 信使）/ lib/ 根（llm-client 协议层、storage、state、message-builder、agent-turn、page-extractor 抽取层、image-budget、i18n 等）。完整职责与裁决见各嵌套 AGENTS.md 与 wiki。
+- 模块地图：`lib/handlers/*`（SW case 体）/ `lib/sidepanel/*`（37 模块 + 3 worker）/ `lib/content-scripts/*`（MAIN world 站点脚本 + ISOLATED 划词条 + site-relay 信使）/ lib/ 根（llm-client 协议层、storage、state、message-builder、agent-turn、page-extractor 抽取层、image-budget、i18n 等）。完整职责与裁决见各嵌套 AGENTS.md 与 wiki。
 
 ## P0 不变量索引（勿回退；详版在对应嵌套文件）
 

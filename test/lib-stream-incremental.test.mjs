@@ -183,10 +183,17 @@ test('incremental streaming: a committed prefix is never re-parsed when later te
     const render = makeStreamRenderer(el, {});
     render(p1, false);
     await until(() => el.textContent.includes('already complete'));
+    const before = p1Parses;
     render('\n\n', false);
-    await tick(); await tick(); // the blank line lets the boundary commit p1
+    // Reveal the blank line now and WAIT for the commit it causes. Two fixed
+    // ticks raced: under load the pacer was still holding the second newline
+    // when they elapsed, the snapshot was taken with p1 still in the open
+    // tail, and p1's first (legitimate) commit during the token loop then
+    // read as a re-parse (2026-12-20, full suite beside two mutation runs).
+    render.flush();
+    await until(() => p1Parses > before);
     const p1ParsesAtCommit = p1Parses;
-    assert.ok(p1ParsesAtCommit >= 1, 'paragraph 1 got parsed (as tail, then as commit chunk)');
+    assert.equal(p1ParsesAtCommit, before + 1, 'one more parse of paragraph 1: the commit itself');
 
     // Stream p2 in suffix chunks.
     const tokens = p2.match(/\S+\s*/g) || [];

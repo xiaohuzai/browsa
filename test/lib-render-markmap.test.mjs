@@ -147,7 +147,10 @@ test('_markmapToolbar exports PNG via the shared _exportSvgWrapAsPng (one ↓ = 
 test('renderMarkmap wires a ResizeObserver to re-fit the mind map on container size changes', () => {
   // Now routed through _observeResize, which registers the observer so
   // renderHistory can disconnect the batch (they hold strong refs to the DOM).
-  assert.match(src, /_observeResize\(wrapper, \(\) => mm\.fit\(\)\)/);
+  // Through fitWhenLaidOut since 2026-12-20: a heading fold hides the wrapper
+  // (0×0) and a fit at that size writes NaN transforms. Behavioural test in
+  // test/lib-heading-fold.test.mjs.
+  assert.match(src, /_observeResize\(wrapper, fitWhenLaidOut\(wrapper, \(\) => mm\.fit\(\)\)\)/);
 });
 
 test('_markmapScale reads the live d3-zoom transform from the SVG node\'s __zoom field, not a separate d3 import', () => {

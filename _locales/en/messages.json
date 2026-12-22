@@ -1980,4 +1980,12 @@
     "message": "Background task could not start; transcribing in the panel (closing the sidebar will interrupt it)",
     "description": "Sidepanel: offscreen runner unavailable fallback"
   }
+,
+  "replyToc": {
+    "message": "Contents",
+    "description": "Sidepanel: contents chip on replies with 3+ headings"
+  },
+  "replyTocTitle": {
+    "message": "Table of contents ($1 headings) — click one to jump"
+  }
 }

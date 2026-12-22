@@ -1980,4 +1980,11 @@
     "message": "后台任务启动失败，改为面板内转写（关闭侧栏会中断）",
     "description": "Sidepanel: offscreen runner unavailable fallback"
   }
+,
+  "replyToc": {
+    "message": "目录"
+  },
+  "replyTocTitle": {
+    "message": "本文目录：共 $1 个标题，点击即可跳转"
+  }
 }

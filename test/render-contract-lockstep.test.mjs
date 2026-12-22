@@ -98,6 +98,7 @@ test('lockstep: the dot hint keeps its two field-earned bans', () => {
   assert.match(promptJs, /ID\["text"\] is INVALID Graphviz/, 'hint must ban the mermaid-style form explicitly');
   assert.match(promptJs, /ALWAYS set fillcolor AND a contrasting fontcolor/, 'hint must pair filled nodes with a contrasting font (field report: black fill + black font)');
   assert.match(promptJs, /fontcolor="white"/, 'hint must name the concrete fix');
+  assert.match(promptJs, /node, edge, graph and subgraph are reserved words/, 'hint must ban unquoted reserved words as names (field report 2026-12-21: an "Edge 算法" node called `edge`)');
 });
 
 test('lockstep: the smiles hint keeps the validity clause (RDKit rejects bad SMILES)', () => {

@@ -106,6 +106,17 @@ test('stripCopyChrome：去掉面板交互件，保留模型输出的 details/su
   assert.ok(bubble.textContent.includes('模型内容'));
 });
 
+test('stripCopyChrome：选区跨过标签行时，来源铭牌、目录入口、中断提示不跟着走', () => {
+  // user-select:none 只管浏览器的默认复制；接管公式的复制走的是选区的克隆片段，
+  // 片段里这些节点都在——和「复制」按钮的兜底同一口径。
+  const bubble = mount(`
+    <span class="msg-provider">Mock · mock-model</span><div class="reply-toc-row"><button class="reply-toc-btn">目录</button></div>
+    <p>body</p>
+    <p class="recovered-interruption">Reply interrupted before any text was produced.</p>`);
+  stripCopyChrome(bubble);
+  assert.equal(bubble.textContent.trim(), 'body');
+});
+
 function bulletSummaryText(root, sel) {
   return root.querySelector(`${sel} summary`)?.textContent ?? null;
 }

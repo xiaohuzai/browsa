@@ -1980,4 +1980,11 @@
     "message": "백그라운드 작업을 시작하지 못했습니다. 패널에서 전사합니다(사이드바를 닫으면 중단됩니다)",
     "description": "Sidepanel: offscreen ASR job"
   }
+,
+  "replyToc": {
+    "message": "목차"
+  },
+  "replyTocTitle": {
+    "message": "이 답변의 목차: 제목 $1개, 클릭하면 이동합니다"
+  }
 }

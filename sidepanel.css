@@ -421,6 +421,13 @@ body {
   position: absolute;
   top: 4px;
   right: 6px;
+  /* Above anything a reply pins (z-index: 1 — the sticky 目录 row,
+     ".reply-toc-row" below): on its first layout that row was as wide as the
+     reply and on the icons' line, and at z-index:auto it painted over all
+     five icons and none of them took a click (measured 2026-12-21). The row
+     has since got a line of its own and shrunk to a plate around the chip;
+     whatever a reply pins goes under the bar. */
+  z-index: 2;
   display: flex;
   gap: 2px;
 }
@@ -984,6 +991,186 @@ dialog.panel-modal > .ctx-inspector-modal {
 .msg.assistant h2 { font-size: 1.08em; }
 .msg.assistant h3 { font-size: 1em; }
 .msg.assistant h4 { font-size: 0.92em; color: var(--fg-2); }
+/* ── Fold the blocks under a heading: click the heading (Feishu-doc style) ──
+   The chevron lives in the bubble's 13px left padding (inline, pulled left by
+   its own negative margin), so heading text stays flush with the body text and
+   nothing shifts when the marker appears. Revealed on heading hover; always
+   visible where hover doesn't exist (touch) and while folded — a folded
+   section must never become a dead end. ▾ = open, ▸ = folded. */
+.msg.assistant > .heading-foldable { cursor: pointer; }
+.msg.assistant .heading-fold-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  width: 13px;
+  height: 13px;
+  margin-left: -13px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-dim);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--t);
+}
+.msg.assistant .heading-fold-btn:hover { color: var(--fg); }
+.msg.assistant .heading-fold-btn svg { transition: transform var(--t); transform: rotate(180deg); }
+.msg.assistant .heading-foldable:hover > .heading-fold-btn,
+.msg.assistant .heading-foldable > .heading-fold-btn:focus-visible,
+.msg.assistant .is-folded > .heading-fold-btn { opacity: 1; }
+.msg.assistant .is-folded > .heading-fold-btn svg { transform: rotate(90deg); }
+@media (hover: none) {
+  .msg.assistant .heading-fold-btn { opacity: 1; }
+}
+/* ── Reply table of contents (reply-toc.js): a 目录 chip on a row of its own,
+   right under the provider label, on replies with 3+ headings. It opens ONE
+   shared top-layer popover (popover="auto" — light dismiss and Esc come from
+   the browser). The list is links, not a menu: no role=menu, so no arrow-key
+   contract is promised. Placement is JS and clamped to the viewport (see the
+   module header). ── */
+.reply-toc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-2);
+  color: var(--fg-dim);
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 15px;
+  position: relative; /* the hit area below is a child of the chip */
+  cursor: pointer;
+  user-select: none; /* a selection never carries the chip's label */
+  transition: color var(--t), border-color var(--t);
+}
+/* The chip paints 17px tall — too small to hit. A pseudo-element extends its
+   hit area without moving anything (a mouse: 27px; touch screens: the block
+   below). An absolutely positioned box is placed against the chip's PADDING
+   box — 15px, the borders are not part of it — which is where the numbers come
+   from. Below the chip only a little is taken: while the row is stuck, reply
+   text scrolls right under it and must stay tappable. */
+.reply-toc-btn::after { content: ''; position: absolute; inset: -6px -4px; }
+.reply-toc-btn:hover { color: var(--fg); border-color: var(--fg-dim); }
+/* The chip's own row stays reachable while its reply is on screen — never the
+   provider label (the label names the sender and scrolls away as in every
+   other reply; on one line the chip also ran into the action icons — see the
+   module header): sticky inside the bubble (its containing block), so it
+   leaves with the reply. A sticky `top` counts from the scroller's padding
+   edge, and .messages keeps 18px of top padding under a 28px scroll-edge
+   feather (.fade-t): at top:0 the row sits inside the feather — its own top
+   dissolves and a band of scrolling text shows above it. 12px pins it 2px
+   below the feather (test/lib-reply-toc checks the sum).
+   The row is a PLATE that hugs the chip, never a strip across the reply.
+   Pinned, reply text scrolls under the chip and must stay behind it, so the
+   plate is painted with the page background; but .messages is not that flat
+   colour — it is the same with a faint accent wash from its top-right corner
+   (the rule at the top of this file), and a full-width strip of --bg read as
+   a darker band across every reply with a chip, standing still (user report
+   2026-12-22; sampled in the real extension, 360px panel: inside the strip
+   #0d0f14, around it #111014–#131114 by night — 4–6 levels apart — and 5–7
+   by day). The wash does not reach the reply's top-left, where the chip sits,
+   on a panel of ordinary height: the plate samples 0–1 level from its
+   surroundings (1–2 on a 1200px-tall transcript, where the wash does reach
+   it — the strip there sat 3–5). Its side padding is handed back by the
+   margin, so the chip's left edge stays on the label's.
+   The padding is painted with the plate, so content never shows through
+   between the chip and what it covers. The row is a flex container on
+   purpose: an inline chip in a block line box sits on the baseline of a line
+   that is 1.72 × the reply's font (24px), and the row measured 28px instead of
+   the 21px the jump arithmetic below is written against (2026-12-21). */
+.reply-toc-row {
+  position: sticky;
+  top: 12px;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  width: fit-content;
+  margin-left: -6px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--bg);
+}
+/* The 追问 card's scroller has no padding and no feather, and sits on --bg-2. */
+.detail-thread-messages .reply-toc-row {
+  top: 0;
+  background: var(--bg-2);
+}
+/* An open 追问 card lives INSIDE its host reply, so the host's sticky row would
+   pin itself across the card's top — over the card reply's own row and over
+   whatever a jump just landed there. A reply carrying an open card keeps its
+   chip where it naturally sits. (.has-open-card is stamped by reply-toc.js:
+   never `:has()` on a bubble — streaming re-matches it on the ancestor every
+   frame, the .has-live-diagram rule.) */
+.msg.assistant.has-open-card > .reply-toc-row { position: static; }
+.reply-toc[popover] {
+  position: fixed;
+  inset: auto; /* reply-toc.js pins it next to the chip, inside the viewport */
+  margin: 0;
+  width: min(320px, calc(100vw - 16px));
+  max-width: none;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: var(--edge-hi), var(--shadow-lg);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.reply-toc-list { list-style: none; margin: 0; padding: 0; }
+.reply-toc-item {
+  display: block;
+  padding: 6px 8px;
+  padding-left: calc(8px + var(--lvl, 0) * 12px);
+  border-left: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--fg-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-decoration: none;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.reply-toc-item:hover { background: var(--hover-bg); color: var(--fg); }
+/* Current section: weight AND a marker — never colour alone. */
+.reply-toc-item.is-current { color: var(--fg); font-weight: 600; border-left-color: var(--accent); }
+
+/* Touch screens, 44px targets (WCAG 2.5.5). Same specificity as the base rules
+   they override — this block must stay AFTER them.
+   Chip: the bubble clips everything inside it to its own padding box, and a
+   reply without a source label leaves only 5px over the chip row (4px padding
+   + 2px row padding − the chip's border; with a label, its line and margin sit
+   above the row and only add room), so no inset can buy height ABOVE the chip
+   at the top of such a reply. The bubble gets 8px more top padding, handed
+   straight back with the margin — nothing moves but the hairline — which
+   leaves 13px above the painted chip: 13 + 17 + 14 = 44px tall (46px once the
+   row is stuck and the scroll container no longer clips). Below the chip only
+   14px are taken: reply text starts right under the row and must stay tappable.
+   List rows: 18px of line + 2×13px = 44px. */
+@media (pointer: coarse) {
+  .msg.assistant.has-reply-toc { padding-top: 12px; margin-top: -8px; }
+  .reply-toc-btn::after { inset: -14px -8px -15px; }
+  .reply-toc-item { padding-block: 13px; }
+}
+/* A 目录 jump lands a heading just under the stuck chip row: its bottom edge
+   is the feather (28px) + 2px + the 21px row (chip 17px + 2×2px padding) =
+   51px below the scrollport top. The 5px of slack keeps the heading clear of
+   the row and inside its own top margin (0.8em), so no line of the preceding
+   block peeks out between them. Scoped to replies that have the row, by the
+   class reply-toc.js stamps (not :has() — see .has-open-card above). */
+.messages .msg.assistant.has-reply-toc > :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 56px; }
+.detail-thread-messages .msg.assistant.has-reply-toc > :is(h1, h2, h3, h4, h5, h6) { scroll-margin-top: 25px; }
+@keyframes reply-toc-flash {
+  from { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  to { background: transparent; }
+}
+.msg.assistant .toc-target { animation: reply-toc-flash 1.4s ease-out; border-radius: var(--radius-sm); }
 .msg.assistant p  { margin: 0.4em 0; }
 .msg.assistant p:first-child { margin-top: 0; }
 .msg.assistant p:last-child  { margin-bottom: 0; }
