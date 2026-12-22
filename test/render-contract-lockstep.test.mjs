@@ -324,3 +324,40 @@ test('toasts never paint above the confirmation modal', () => {
   assert.ok(!css.includes('.confirm-overlay'),
     'the hand-rolled .confirm-overlay must not come back — it painted below toasts by luck of z-index');
 });
+
+// ─── 7. 收尾只有一个入口（2026-12-22）─────────────────────────────────────────
+// A reply reaches its finished state by five paths, and each one assembles the
+// tail by hand around finishBubble. Two of them once forgot the call: a
+// cancelled main-chat reply had no copy buttons, no [mm:ss] links and no
+// replayed image sizes (audit 2026-11-03), and a reply stopped with ■ inside a
+// 追问 card had no clickable timestamps. AGENTS.md names finishBubble as the
+// one tail, and lib-image-resize pins what runs INSIDE it — nothing pinned
+// that every path calls it. A sixth path that forgets the call cannot be
+// caught by reading source; the five that exist can. Add a path, add it here.
+test('lockstep: every completion path finishes through finishBubble', () => {
+  const detailThreadJs = readFileSync(join(ROOT, 'lib', 'sidepanel', 'detail-thread.js'), 'utf8');
+  // 1. The live stream, main chat and 追问 card alike: `done` and the raw text
+  //    first, finishBubble, then the caller's own onDone.
+  assert.match(renderJs, /el\.classList\.add\('done'\);\s*el\.dataset\.raw = delta;[^\n]*\n\s*finishBubble\(el\);\s*onDone\?\.\(el, delta\);/,
+    'the stream DONE path: finishBubble before onDone');
+  // 2. Main chat, cancelled with text left on screen: through the bubble swap
+  //    transaction, finishBubble as its decorate step.
+  assert.match(sidepanelJs, /swapBubbleContent\(cancelledEl,[\s\S]{0,160}?decorate: \(\) => finishBubble\(cancelledEl\)/,
+    'the cancelled main-chat path must finish through finishBubble');
+  // 3. History restore's full-render upgrade: finishBubble first, then what the
+  //    rebuilt innerHTML lost (the action row, the source label).
+  assert.match(sidepanelJs, /decorate: \(\) => \{\s*if \(recoveredSteps\) showRecoveredInterruption\(el, recoveredSteps\);\s*finishBubble\(el\);[\s\S]{0,900}?addMsgActions\(el, \(\) => rawContent\);\s*addProviderChip\(el, providerLabel\);/,
+    'the history-restore upgrade path must finish through finishBubble');
+  // 4. A 追问 card reply stopped with ■.
+  assert.match(detailThreadJs, /el\.dataset\.raw = partial;\s*finishBubble\(el\);/,
+    'a card reply stopped with ■ must finish through finishBubble');
+  // 5. A 追问 card reply restored from the saved thread: finishBubble, then the label.
+  assert.match(detailThreadJs, /finishBubble\(el\);\s*if \(m\.providerLabel\) turnChrome\.addProviderChip\(el, m\.providerLabel\);/,
+    'a restored card reply must finish through finishBubble');
+  // …and nothing finishes a reply any other way: besides its own definition,
+  // these five are all the callers there are.
+  const count = (src, re) => (src.match(re) || []).length;
+  const calls = (src) => count(src, /finishBubble\(/g) - count(src, /export function finishBubble\(/g);
+  assert.equal(calls(renderJs) + calls(sidepanelJs) + calls(detailThreadJs), 5,
+    'a new path that finishes a reply must go through finishBubble — and be added to this test');
+});
