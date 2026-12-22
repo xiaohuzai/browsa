@@ -1980,4 +1980,11 @@
     "message": "No se pudo iniciar la tarea en segundo plano; se transcribe en el panel (cerrar la barra lateral la interrumpirá)",
     "description": "Sidepanel: offscreen ASR job"
   }
+,
+  "replyToc": {
+    "message": "Índice"
+  },
+  "replyTocTitle": {
+    "message": "Índice de esta respuesta: $1 encabezados; haz clic para ir"
+  }
 }

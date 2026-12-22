@@ -250,6 +250,35 @@ test('a nested card survives an innerHTML upgrade whose block indices shift', as
     'the card follows the original block, not the index the old DOM pointed at');
 });
 
+test("a card never anchors under the reply's panel chrome: a block titled 目录 stays the anchor — the 目录 chip row is no candidate", async () => {
+  await reset();
+  // 2026-12-21，目录入口改成独占一行（.reply-toc-row：气泡的直接子元素，文字「目录」）时
+  // 发现：回复里恰好有一个标题就叫「目录」时，卡片按文字找锚点会先碰到这一行（文档序在
+  // 前），卡片被挂到回复顶部；存下来的路径若正好落在这一行上，文字又「相等」，快路径同样放行。
+  const body = '<h2>目录</h2><p>a</p><h2>甲</h2><p>b</p><h2>乙</h2><p>c</p>';
+  const chrome = '<span class="msg-provider">Mock</span><div class="reply-toc-row"><button class="reply-toc-btn"><span>目录</span></button></div>';
+  const after = document.createElement('div');
+  after.innerHTML = chrome + body;
+  const heading = after.querySelector('h2');
+  const card = document.createElement('div');
+  card.className = 'detail-thread-card';
+
+  // (1) by text: the saved path points nowhere useful, the text is what finds the block.
+  const before = document.createElement('div');
+  before.innerHTML = body;
+  before.querySelector('h2').insertAdjacentElement('afterend', card);
+  const captured = captureDetailCardsIn(before);
+  assert.deepEqual([captured[0].path, captured[0].text], [[0], '目录'], 'precondition: anchored under the heading 目录');
+  reinsertDetailCards(after, captured);
+  assert.equal(card.parentElement, after);
+  assert.equal(card.previousElementSibling, heading, 'the card follows the HEADING 目录, not the chip row above it');
+  card.remove();
+
+  // (2) by path: a saved path that now lands on the chip row agrees on text — it must not be taken.
+  reinsertDetailCards(after, [{ card, path: [1], text: '目录' }]);
+  assert.equal(card.previousElementSibling, heading, 'a path onto the chip row is not an anchor, whatever its text says');
+});
+
 test('a card opened mid-stream still finds its finished reply (fingerprint drift)', async () => {
   await reset();
   // The record was written mid-stream: its fingerprint describes the partial
@@ -403,6 +432,33 @@ test('deleting the host bubble closes cards even when DONE chrome sits between (
 
   teardownPanel();
   makeAssistantBubble('Reply with usage.', 7);
+  await restoreDetailThreads();
+  assert.equal(messagesEl().querySelectorAll('.detail-thread-card').length, 0,
+    'the record must be gone — no floating card at the conversation end');
+});
+
+test('deleting the host bubble closes a card that sits behind an approval card', async () => {
+  // An approval asked for AFTER a mid-stream card was opened is inserted right
+  // after the bubble (turn-chrome.js insertAgentCard) — in front of that card.
+  // The walk only knew five chrome classes and stopped at the approval card:
+  // the card behind it stayed alive with its record (2026-12-21).
+  await reset();
+  const bubble = makeAssistantBubble('Reply with a pending approval.', 9);
+  openDetailThread(bubble, 'excerpt', bubble);
+  await flushDetailThreadStore();
+  const approval = document.createElement('div');
+  approval.className = 'approval-card';
+  bubble.after(approval);
+  assert.ok(messagesEl().querySelectorAll('.detail-thread-card').length === 1, 'card exists behind the approval card before delete');
+  assert.equal(bubble.nextElementSibling, approval, 'precondition: the approval card sits between');
+
+  closeDetailThreadsIn(bubble);
+  assert.equal(messagesEl().querySelectorAll('.detail-thread-card').length, 0,
+    'the card behind an approval card must be closed too');
+  await flushDetailThreadStore();
+
+  teardownPanel();
+  makeAssistantBubble('Reply with usage.', 8);
   await restoreDetailThreads();
   assert.equal(messagesEl().querySelectorAll('.detail-thread-card').length, 0,
     'the record must be gone — no floating card at the conversation end');
@@ -1003,3 +1059,24 @@ test('toPersistedMessage: the field set restoreDetailThreads reads back', () => 
   );
 });
 
+
+test('opening a card on a reply the user collapsed expands the reply first', async () => {
+  // A collapsed reply is a 150px window and a scroll container of its own
+  // (measured 2026-12-21 on the real extension): the card opened INSIDE the
+  // window with 73px of it showing, and the scroll that focused the input
+  // clipped the action bar — the expand control included — at the window's
+  // top. The card needs the reply open; nothing else may show it.
+  await reset();
+  const bubble = makeAssistantBubble('Reply.', 1);
+  const other = makeAssistantBubble('Other.', 2);
+  bubble.classList.add('collapsed'); // what sidepanel.js's fold button does
+  other.classList.add('collapsed');
+  openDetailThread(bubble, 'excerpt', bubble);
+  assert.equal(bubble.classList.contains('collapsed'), false, 'the host reply is expanded');
+  assert.equal(other.classList.contains('collapsed'), true, 'another collapsed reply is not touched');
+  assert.ok(messagesEl().querySelector('.detail-thread-card'), 'and the card is there');
+  bubble.classList.add('collapsed');
+  openDetailThread(bubble, 'excerpt', bubble); // the card exists: this path only focuses its input
+  assert.equal(bubble.classList.contains('collapsed'), false, '…also when the card is already open and only its input takes focus');
+  await flushDetailThreadStore();
+});

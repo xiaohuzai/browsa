@@ -8,12 +8,13 @@ import { PAGE_CONTEXT_PREFIX } from './lib/constants.js';
 import * as storage from './lib/storage.js';
 import { ICONS } from './lib/sidepanel/icons.js';
 import { createTurnChrome, addProviderChip } from './lib/sidepanel/turn-chrome.js';
+import { isPanelChrome } from './lib/sidepanel/panel-chrome.js';
 import { hidxAssign, hidxBump, hidxDecrement, hidxResetTo, hidxCurrent, hidxShiftAfter } from './lib/sidepanel/history-index.js';
 import { $, escM, _copyText, showToast, showConfirmDialog, openPanelDialog, sendMessage, isImeComposing, scheduleIdle, buildModeButton } from './lib/sidepanel/ui-utils.js';
 import {
   renderSafe, renderStreamingSafe, preloadChartVendors, chartVendorLangs, finishBubble,
   addCodeCopyButtons, linkifyTimestamps, disposeChartObservers, disposeMolstarViewers, disposeRenderInstancesIn,
-  makeStreamRenderer, setThoughtAutoCollapse, stripThinkSegments, decorateFigureRefs, figuresBeforeEntry,
+  makeStreamRenderer, setThoughtAutoCollapse, stripThinkSegments, bubbleCopyText, decorateFigureRefs, figuresBeforeEntry,
   renderUserContent, refreshMermaidDiagrams
 } from './lib/sidepanel/render.js';
 import { initMsgSearch, openMsgSearch, closeMsgSearch } from './lib/sidepanel/msg-search.js';
@@ -3086,24 +3087,11 @@ function addMsgActions(el, getRaw) {
     copyBtn.addEventListener('click', async (e) => {
       e.stopPropagation();
       // 只复制正文：剥掉 <think>…</think>（思考内容有自己的「Copy thinking」小
-      // 按钮，见 addThinkCopyButtons）。getRaw() 为空的兜底路径同样剔除 think 块
-      // 的 DOM（克隆后移除 .think-block 再取 innerText——展开状态下的 innerText
-      // 会带出 think 正文）。
+      // 按钮，见 addThinkCopyButtons）。getRaw() 为空时走 bubbleCopyText
+      // （render.js）：克隆气泡、剥掉面板附件再取文字——展开状态下的 think
+      // 正文、按钮标签、铭牌、目录入口都不进剪贴板。
       let text = stripThinkSegments(getRaw() || '');
-      if (!text) {
-        // getRaw() 为空的兜底路径（克隆后取 innerText）：剥掉全部面板自带的
-        // UI chrome，只留正文——主路径的原始 markdown 里本来就没有这些东西，
-        // 兜底必须逼近同一产物。否则 code 块复制按钮的「复制」、时间戳、
-        // token 芯片、工具折叠条、provider 铭牌、图表面板按钮（复制代码/
-        // 导出SVG…）都会混进剪贴板（同 code-copy-btn 标签泄漏，用户报告）。
-        // 注意只剥面板自己的类；模型自产的 <details><summary> 原样保留
-        // （与 math-copy.js 选区复制的剥离清单同一口径）。
-        const clone = el.cloneNode(true);
-        clone.querySelectorAll(
-          '.think-block, .msg-actions, .code-copy-btn, .msg-time, .token-usage, .tool-history, .msg-provider, .mermaid-toolbar, .recovered-interruption'
-        ).forEach((n) => n.remove());
-        text = (clone.innerText || '').trim();
-      }
+      if (!text) text = bubbleCopyText(el);
       try {
         await _copyText(text);
         copyBtn.textContent = '✓';
@@ -3137,16 +3125,15 @@ function addMsgActions(el, getRaw) {
 }
 
 /**
- * Find the user bubble a reply answers to, skipping the streaming-era
- * siblings that live between them (think blocks, tool-progress lines,
- * token-usage chips, action rows).
+ * Find the user bubble a reply answers to, skipping the panel chrome the
+ * panel inserts between them (think blocks, tool lines, token-usage chips,
+ * action rows — panel-chrome.js) and any other `<details>` sibling.
  */
 function findPrevUserBubble(el) {
-  const SKIP = new Set(['token-usage', 'tool-progress', 'live-think', 'msg-action-row']);
   let p = el.previousElementSibling;
   while (p) {
     if (p.classList.contains('user')) return p;
-    if ([...SKIP].some((c) => p.classList.contains(c)) || p.tagName === 'DETAILS') { p = p.previousElementSibling; continue; }
+    if (isPanelChrome(p) || p.tagName === 'DETAILS') { p = p.previousElementSibling; continue; }
     return null;
   }
   return null;

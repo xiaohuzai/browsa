@@ -266,7 +266,7 @@ test('rethemeDotSvg leaves text without a font-family attribute untouched', () =
 // forbids the shorthand, but compliance is probabilistic — renderDot gets a
 // deterministic repair + one retry after a parse failure.
 
-const { repairDotSource } = await import('../lib/sidepanel/render.js');
+const { repairDotSource, quoteReservedDotIds } = await import('../lib/sidepanel/render.js');
 
 test('repairDotSource rewrites bare-string labels inside edge statements into declarations', () => {
   const src = 'digraph G {\n  A["x<br/>y"] -> B["z"]\n}';
@@ -355,6 +355,166 @@ test('renderDot keeps the original error card for DOT repair cannot fix', async 
   await renderDot(el);
   assert.ok(el.querySelector('.dot-error'), 'unfixable DOT still shows the error');
   assert.ok(el.querySelector('pre'), 'source block kept for copying');
+});
+
+// ─── DOT repair: 保留字当名字用（2026-12-21 用户报告）────────────────────────
+// node / edge / graph / subgraph（不分大小写）是 DOT 的保留字，凡是需要名字的位置
+// 都不能裸写：边的两头、子图名、属性值、端口。Graphviz 只报「syntax error in line 30
+// near 'edge'」——用户这张 RingSim 图里「Edge 算法」节点起名 edge：它自己那行
+// `edge [label=…]` 被当成「所有连线的默认属性」合法地收下了，四行之后
+// `firmware -> edge` 才报错，整张图没渲染出来。
+const USER_DOT = [
+  'digraph G {',
+  '    rankdir=TB;',
+  '    node [shape=box, style="rounded,filled", fontname="Arial"];',
+  '',
+  '    ci [label="GitHub Actions", fillcolor="#EDE9FE", fontcolor="#5B21B6"];',
+  '    test [label="端到端测试 Story", fillcolor="#EDE9FE", fontcolor="#5B21B6"];',
+  '',
+  '    subgraph cluster_ios {',
+  '        label="iOS Simulator";',
+  '        color="#6096BA";',
+  '        ui [label="Cori App UI", fillcolor="#DBEAFE", fontcolor="#1E3A8A"];',
+  '        business [label="App 业务逻辑", fillcolor="#DBEAFE", fontcolor="#1E3A8A"];',
+  '        protocol [label="App 通信协议", fillcolor="#DBEAFE", fontcolor="#1E3A8A"];',
+  '',
+  '        ui -> business [dir=both];',
+  '        business -> protocol [dir=both];',
+  '    }',
+  '',
+  '    tcp [label="TCP 虚拟传输层", fillcolor="#FEF3C7", fontcolor="#92400E"];',
+  '',
+  '    subgraph cluster_ring {',
+  '        label="RingSim";',
+  '        color="#40916C";',
+  '        ringprotocol [label="Ring 通信协议", fillcolor="#DCFCE7", fontcolor="#14532D"];',
+  '        firmware [label="Ring 固件业务逻辑", fillcolor="#DCFCE7", fontcolor="#14532D"];',
+  '        edge [label="Edge 算法", fillcolor="#DCFCE7", fontcolor="#14532D"];',
+  '        sensor [label="模拟传感器", fillcolor="#DCFCE7", fontcolor="#14532D"];',
+  '',
+  '        ringprotocol -> firmware [dir=both];',
+  '        firmware -> edge [dir=both];',
+  '        sensor -> edge;',
+  '    }',
+  '',
+  '    fixture [label="PPG / IMU 数据集", fillcolor="#F3F4F6", fontcolor="#374151"];',
+  '    report [label="跨端断言与测试报告", fillcolor="#EDE9FE", fontcolor="#5B21B6"];',
+  '',
+  '    ci -> test;',
+  '    test -> ui [label=" UI 操作"];',
+  '    protocol -> tcp [dir=both];',
+  '    tcp -> ringprotocol [dir=both];',
+  '    test -> fixture [style=dashed];',
+  '    fixture -> sensor;',
+  '    test -> report [style=dashed];',
+  '    firmware -> report [style=dashed, label=" 固件观测"];',
+  '    ui -> report [style=dashed, label=" UI 观测"];',
+  '}',
+].join('\n');
+
+test('renderDot repairs a reserved word used as a node name (the reported RingSim figure) and renders a real SVG', async () => {
+  const el = makeDotEl(USER_DOT);
+  await renderDot(el);
+  assert.equal(el.querySelector('.dot-error'), null, 'no error note: ' + (el.querySelector('.dot-error')?.textContent || ''));
+  const svg = el.querySelector('.dot-diagram svg');
+  assert.ok(svg, 'a real <svg> must be rendered');
+  const nodeTitles = [...svg.querySelectorAll('g.node title')].map((t) => t.textContent);
+  for (const id of ['ci', 'test', 'ui', 'business', 'protocol', 'tcp', 'ringprotocol', 'firmware', 'edge', 'sensor', 'fixture', 'report']) {
+    assert.ok(nodeTitles.includes(id), `node ${id} is in the graph`);
+  }
+  assert.equal(nodeTitles.length, 12, 'twelve nodes, no more');
+  // What was written on the `edge [...]` line belongs to that NODE: no edge carries its label as a default.
+  const edgeTexts = [...svg.querySelectorAll('g.edge text')].map((t) => t.textContent);
+  assert.deepEqual(edgeTexts.sort(), [' UI 操作', ' UI 观测', ' 固件观测'].sort());
+  const edgeNode = [...svg.querySelectorAll('g.node')].find((g) => g.querySelector('title')?.textContent === 'edge');
+  assert.equal(edgeNode.querySelector('text')?.textContent, 'Edge 算法');
+  // Graphviz lowercases colour values in the SVG.
+  assert.equal(edgeNode.querySelector('polygon, path, ellipse')?.getAttribute('fill')?.toLowerCase(), '#dcfce7', 'the fill written on its line');
+});
+
+test('quoteReservedDotIds: a reserved word in a name position is quoted — edge ends, chains, subgraph names, attribute values, ports, brace lists, any case', () => {
+  const fix = quoteReservedDotIds;
+  assert.equal(fix('digraph { a -> edge; }'), 'digraph { a -> "edge"; }');
+  assert.equal(fix('digraph { edge -> a; }'), 'digraph { "edge" -> a; }');
+  assert.equal(fix('digraph { firmware -> edge [dir=both]; }'), 'digraph { firmware -> "edge" [dir=both]; }');
+  assert.equal(fix('digraph { a -> node -> graph; }'), 'digraph { a -> "node" -> "graph"; }');
+  assert.equal(fix('digraph { a -- subgraph; }'), 'digraph { a -- "subgraph"; }');
+  assert.equal(fix('digraph { subgraph edge { a; } }'), 'digraph { subgraph "edge" { a; } }');
+  assert.equal(fix('digraph { subgraph subgraph { a; } }'), 'digraph { subgraph "subgraph" { a; } }');
+  assert.equal(fix('digraph edge { a; }'), 'digraph "edge" { a; }');
+  assert.equal(fix('digraph { a [label=edge]; }'), 'digraph { a [label="edge"]; }');
+  assert.equal(fix('digraph { edge:p -> a; }'), 'digraph { "edge":p -> a; }');
+  assert.equal(fix('digraph { a:p -> edge:q; }'), 'digraph { a:p -> "edge":q; }');
+  assert.equal(fix('digraph { a -> {edge b}; }'), 'digraph { a -> {"edge" b}; }');
+  assert.equal(fix('digraph { a -> EDGE; Node -> b; }'), 'digraph { a -> "EDGE"; "Node" -> b; }');
+  assert.equal(fix('digraph { a -> strict; b -> digraph; }'), 'digraph { a -> "strict"; b -> "digraph"; }', 'every keyword, quoted when it is a name');
+  // Look-alikes are ordinary ids.
+  assert.equal(fix('digraph { a -> edge_node -> edge2 -> edges; }'), 'digraph { a -> edge_node -> edge2 -> edges; }');
+  // A statement also starts after the ']' of an attr list and after a subgraph's '}'.
+  assert.equal(fix('digraph { a [shape=box] edge [label="E"]; b -> edge; }'), 'digraph { a [shape=box] "edge" [label="E"]; b -> "edge"; }');
+  assert.equal(fix('digraph { subgraph x { a; } edge [label="E"]; b -> edge; }'), 'digraph { subgraph x { a; } "edge" [label="E"]; b -> "edge"; }');
+});
+
+test('quoteReservedDotIds: keyword positions stay keywords, and words inside strings, comments and HTML labels are never touched', () => {
+  for (const ok of [
+    'digraph G { node [shape=box]; edge [arrowhead=vee]; graph [rankdir=LR]; }',
+    'digraph { node; edge; graph; }',
+    'strict digraph { a -> b; }',
+    'graph G { a -- b; }',
+    'strict graph { a -- b; }',
+    'digraph { subgraph { a; } subgraph cluster_x { label="edge"; b; } }',
+    'digraph { a [label="edge node"]; /* edge */ b; // node\n c; # graph\n }',
+    'digraph { a [label=<<B>edge</B> node>]; a -> b; }',
+    'digraph { edge_x [label="x"]; a -> b [label="--"]; }',
+  ]) {
+    assert.equal(quoteReservedDotIds(ok), ok, 'must not touch: ' + ok);
+  }
+});
+
+test('quoteReservedDotIds: comments are skipped — a statement still starts after a comment that follows a ;', () => {
+  // Without comment skipping the word would sit behind a '/' or '#' token and
+  // never count as statement-start, so the node's line would stay a default statement.
+  assert.equal(quoteReservedDotIds('digraph { a -> b; // edge\n edge [label="E"]; c -> edge; }'), 'digraph { a -> b; // edge\n "edge" [label="E"]; c -> "edge"; }');
+  assert.equal(quoteReservedDotIds('digraph { /* edge */ edge [label="E"]; c -> edge; }'), 'digraph { /* edge */ "edge" [label="E"]; c -> "edge"; }');
+  assert.equal(quoteReservedDotIds('digraph { a -> b; # edge\n edge [label="E"]; c -> edge; }'), 'digraph { a -> b; # edge\n "edge" [label="E"]; c -> "edge"; }');
+});
+
+test('quoteReservedDotIds: a bare `word [...]` line is a default-attribute statement unless the word is a name elsewhere and the line carries a label', () => {
+  const fix = quoteReservedDotIds;
+  // Alone: a legal default-edge statement.
+  assert.equal(fix('digraph { edge [arrowhead=vee]; a -> b; }'), 'digraph { edge [arrowhead=vee]; a -> b; }');
+  // `node` is a name elsewhere, but this line is a scheme, not that node's — left as the default.
+  assert.equal(fix('digraph { node [shape=box]; a -> node; }'), 'digraph { node [shape=box]; a -> "node"; }');
+  // …also when the scheme's values are quoted strings: a value is not a label.
+  assert.equal(fix('digraph { node [shape=box, style="rounded,filled", fontname="Arial"]; a -> node; }'),
+    'digraph { node [shape=box, style="rounded,filled", fontname="Arial"]; a -> "node"; }');
+  // The node's own line: has a label, and the word is a name elsewhere → quoted.
+  assert.equal(fix('digraph { edge [label="Edge 算法"]; a -> edge; }'), 'digraph { "edge" [label="Edge 算法"]; a -> "edge"; }');
+  assert.equal(fix('digraph { node [label="N", fillcolor=red]; a -> node; }'), 'digraph { "node" [label="N", fillcolor=red]; a -> "node"; }');
+  // A bare declaration.
+  assert.equal(fix('digraph { { rank=same; edge; c; } a -> edge; }'), 'digraph { { rank=same; "edge"; c; } a -> "edge"; }');
+  // The bare-string shorthand reads like a node's line too.
+  assert.equal(fix('digraph { edge ["E"]; a -> edge; }'), 'digraph { "edge" ["E"]; a -> "edge"; }');
+  // Attributes right before an edge operator can only belong to a node (illegal on a default statement).
+  assert.equal(fix('digraph { edge [dir=both] -> a; }'), 'digraph { "edge" [dir=both] -> a; }');
+});
+
+test('repairDotSource adds label= to the bare-string shorthand after a quoted node id too', () => {
+  assert.equal(repairDotSource('digraph { "my node" ["hello"]; }'), 'digraph { "my node" [label="hello"]; }');
+  assert.equal(repairDotSource('digraph { a -> "B node" ["y"]; }'), 'digraph { a -> "B node" [label="y"]; }');
+  // Already well formed: untouched.
+  assert.equal(repairDotSource('digraph { "my node" [label="hello"]; }'), 'digraph { "my node" [label="hello"]; }');
+  // Both repairs together: the reserved word quoted, then its shorthand fixed.
+  assert.equal(repairDotSource('digraph { edge ["E"]; a -> edge; }'), 'digraph { "edge" [label="E"]; a -> "edge"; }');
+});
+
+test('renderDot: reserved words as names in one real render, with keyword statements intact', async () => {
+  const el = makeDotEl('digraph { node [shape=box]; edge [arrowhead=vee]; a -> node; graph -> a; subgraph subgraph { b; } }');
+  await renderDot(el);
+  const svg = el.querySelector('.dot-diagram svg');
+  assert.ok(svg, 'rendered: ' + (el.querySelector('.dot-error')?.textContent || ''));
+  // `subgraph subgraph { b; }` is a subgraph NAMED subgraph — b is its node; node/graph are names here.
+  assert.deepEqual([...svg.querySelectorAll('g.node title')].map((t) => t.textContent).sort(), ['a', 'b', 'graph', 'node']);
 });
 
 // ─── 门禁档的拖动反馈（2026-11-24 用户报告「能缩放但鼠标拖不动」）──────────────

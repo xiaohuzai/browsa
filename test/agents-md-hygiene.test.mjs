@@ -58,3 +58,23 @@ test('no single AGENTS.md line is an unreviewable wall of prose', async () => {
       offenders.map((o) => `line ${o.n} (${o.len})`).join(', '));
   }
 });
+
+// The root file and the panel file quote the panel's UI-module count (all
+// lib/sidepanel/*.js minus the *.worker.js files). It read "32" from the
+// 2026-10-24 restructure until 2026-12-20 while three modules landed without
+// anyone touching it — a number nobody recomputes drifts, so pin it to the
+// directory: adding a module without updating both files fails here.
+test('the UI-module counts quoted in AGENTS.md match lib/sidepanel/ (files minus *.worker.js)', async () => {
+  const { readdir } = await import('node:fs/promises');
+  const js = (await readdir(new URL('../lib/sidepanel/', import.meta.url))).filter((f) => f.endsWith('.js'));
+  const workers = js.filter((f) => f.endsWith('.worker.js')).length;
+  const modules = js.length - workers;
+  const root = await readFile(new URL('../AGENTS.md', import.meta.url), 'utf8');
+  const panel = await readFile(new URL('../lib/sidepanel/AGENTS.md', import.meta.url), 'utf8');
+  const actual = `lib/sidepanel has ${modules} modules + ${workers} workers`;
+  for (const quoted of [`${modules} 个 UI 模块`, `${modules} 模块 + ${workers} worker`]) {
+    assert.ok(root.includes(quoted), `root AGENTS.md must say "${quoted}" — ${actual}`);
+  }
+  assert.ok(panel.includes(`${modules} 个 UI 模块`),
+    `lib/sidepanel/AGENTS.md title must say "${modules} 个 UI 模块" — ${actual}`);
+});

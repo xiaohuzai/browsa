@@ -109,7 +109,7 @@ test('assistant reply\'s copy action is a plain msg-action-icon (no always-visib
   assert.equal(special.length, 0, `no action icon may opt out of the uniform hover gate, got: ${special.map((b) => b.className).join(', ')}`);
 });
 
-test('message copy fallback (no dataset.raw) must not carry panel chrome like the code-copy button label', async () => {
+test('message copy fallback (no raw Markdown) must not carry panel chrome like the code-copy button label', async () => {
   inputEl.value = 'give me code';
   sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 50));
@@ -123,9 +123,26 @@ test('message copy fallback (no dataset.raw) must not carry panel chrome like th
 
   const assistantEl = messagesEl.querySelector('.msg.assistant:last-of-type');
   assert.ok(assistantEl.querySelector('pre .code-copy-btn'), 'code copy button exists inside the pre');
-  // 抹掉 raw 强制走克隆 innerText 兜底
-  delete assistantEl.dataset.raw;
+  const { bubbleCopyText } = await import('../lib/sidepanel/render.js');
+  const renderSrc = await readFile(new URL('../lib/sidepanel/render.js', import.meta.url), 'utf8');
 
+  // 兜底本身，跑在真实渲染出的气泡上。按钮没法从外部被赶进兜底：它的
+  // getRaw() 是最终 markdown 的闭包（streamRendererOpts.onDone），删掉
+  // dataset.raw 什么也强制不了——2026-12-20 之前这条测试正是这么写的，一直
+  // 走的主路径：把兜底函数体换成哨兵，它照样绿。
+  const text = bubbleCopyText(assistantEl);
+  assert.match(text, /const x = 1;/, 'code body is present');
+  assert.ok(!text.includes('Copy') && !text.includes('复制'), 'code-copy button label must not leak');
+  assert.ok(!/\d{1,2}:\d{2}/.test(text.replace(/const x = 1;/, '')), 'no timestamp chip text');
+  assert.ok(!text.includes('t/s'), 'no token-usage chip text');
+  // jsdom 没有 innerText，serializeNode 退回 textContent；真实排版下的换行由
+  // 真实扩展探针量。这里钉住读法：克隆件是游离的、没有排版，直接读它的
+  // innerText 会退化成 textContent（列表项、表格单元格粘成一行）。
+  assert.match(renderSrc, /export function bubbleCopyText\(el\) \{[\s\S]*?serializeNode\(clone, el\.ownerDocument\)\.text;/, 'the clone is read through the offscreen host');
+  const sidepanelSrc = await readFile(new URL('../sidepanel.js', import.meta.url), 'utf8');
+  assert.match(sidepanelSrc, /if \(!text\) text = bubbleCopyText\(el\);/, 'addMsgActions: blank raw Markdown → the rendered text without chrome');
+
+  // 主路径（真实按钮，剪贴板打桩）：读的是原始 markdown，本来就没有这些附件。
   // stub 剪贴板，捕获 writeText 的实参。jsdom 的 isSecureContext=false 会走
   // execCommand 兜底（jsdom 没有 execCommand → reject），强制 secure 让
   // _copyText 走 Clipboard API 路径打到 stub 上。
@@ -136,18 +153,112 @@ test('message copy fallback (no dataset.raw) must not carry panel chrome like th
     configurable: true,
   });
   Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, writable: true, configurable: true });
-
-  const copyBtn = assistantEl.querySelector('.msg-actions .msg-action-icon[title="Copy response"]')
-    || [...assistantEl.querySelectorAll('.msg-actions .msg-action-icon')].find((b) => b.title === 'Copy response');
+  const copyBtn = [...assistantEl.querySelectorAll('.msg-actions .msg-action-icon')].find((b) => b.title === 'Copy response');
   assert.ok(copyBtn, 'copy action exists');
   copyBtn.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 80));
+  assert.equal(clipboardText, 'before\n\n```\nconst x = 1;\n```\n\nafter', 'the main path copies the raw Markdown');
+});
 
-  assert.ok(clipboardText != null, 'clipboard was written');
-  assert.match(clipboardText, /const x = 1;/, 'code body is present');
-  assert.ok(!clipboardText.includes('Copy') && !clipboardText.includes('复制'), 'code-copy button label must not leak');
-  assert.ok(!/\d{1,2}:\d{2}/.test(clipboardText.replace(/const x = 1;/, '')), 'no timestamp chip text');
-  assert.ok(!clipboardText.includes('t/s'), 'no token-usage chip text');
+test('message copy fallback must not carry the 目录 chip of a reply with headings — under a label and without one', async () => {
+  // The chip (lib/sidepanel/reply-toc.js) carries a text node, so the fallback's
+  // chrome list has to know its row on its own.
+  const md = 'intro\n\n## One\n\ntext one\n\n## Two\n\ntext two\n\n## Three\n\ntext three';
+  const { bubbleCopyText } = await import('../lib/sidepanel/render.js');
+  for (const providerLabel of ['Mock', undefined]) {
+    inputEl.value = 'toc copy';
+    sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    const done = { type: 'DONE', full: md };
+    if (providerLabel) done.providerLabel = providerLabel;
+    lastChatPort.emit(done);
+    await new Promise((r) => setTimeout(r, 350));
+
+    const assistantEl = [...messagesEl.querySelectorAll('.msg.assistant')].pop();
+    const chip = assistantEl.querySelector('.reply-toc-btn');
+    assert.ok(chip, 'precondition: 3 headings → the reply has a 目录 chip');
+    assert.equal(chip.parentElement.classList.contains('reply-toc-row'), true, 'precondition: the chip sits in its own row');
+    const row = chip.parentElement;
+    assert.equal(row.previousElementSibling?.classList.contains('msg-provider') || null, providerLabel ? true : null, 'precondition: with a label the row is right under it; without one the row opens the bubble');
+    assert.equal(row.parentElement, assistantEl);
+    assert.ok(chip.textContent, 'precondition: the chip has a text label');
+
+    const text = bubbleCopyText(assistantEl);
+    assert.match(text, /text three/, 'the reply body is copied');
+    assert.ok(!text.includes(chip.textContent), `the chip label must not leak into the copy (provider label: ${providerLabel}): ${JSON.stringify(text)}`);
+    if (providerLabel) assert.ok(!text.includes(providerLabel), 'the provider label is chrome too');
+  }
+});
+
+test('message copy fallback must not append the 追问 conversation hosted inside the reply', async () => {
+  // A 追问 card opened on a paragraph is inserted right after that paragraph —
+  // INSIDE the host bubble (detail-thread.js _insertCard). It is its own
+  // conversation: "copy reply" copies the reply.
+  const { bubbleCopyText } = await import('../lib/sidepanel/render.js');
+  inputEl.value = 'card copy';
+  sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 50));
+  lastChatPort.emit({ type: 'DONE', full: 'first paragraph\n\nsecond paragraph' });
+  await new Promise((r) => setTimeout(r, 350));
+  const assistantEl = [...messagesEl.querySelectorAll('.msg.assistant')].pop();
+  assistantEl.querySelector('p').insertAdjacentHTML('afterend', `
+    <div class="detail-thread-card">
+      <div class="detail-thread-quote">first paragraph</div>
+      <div class="detail-thread-messages"><div class="msg user">why is that?</div><div class="msg assistant">a side answer</div></div>
+    </div>`);
+  const text = bubbleCopyText(assistantEl);
+  assert.match(text, /first paragraph/, 'the reply is copied');
+  assert.match(text, /second paragraph/);
+  assert.ok(!text.includes('a side answer') && !text.includes('why is that?'),
+    `the 追问 conversation is not part of the reply: ${JSON.stringify(text)}`);
+});
+
+test('message copy fallback must not carry a failed diagram card\'s buttons and "view source" header', async () => {
+  const { bubbleCopyText } = await import('../lib/sidepanel/render.js');
+  inputEl.value = 'broken chart';
+  sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 50));
+  lastChatPort.emit({ type: 'DONE', full: '```echarts\nnot json at all\n```\n\nafter' });
+  // The fenced renderers run after finishBubble; a parse failure swaps the
+  // block for the real error card (render.js _diagramErrorCard).
+  const assistantEl = [...messagesEl.querySelectorAll('.msg.assistant')].pop();
+  for (let i = 0; i < 60 && !assistantEl.querySelector('.mermaid-error .mermaid-err-copy'); i++) {
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.ok(assistantEl.querySelector('.mermaid-error .mermaid-err-copy'), 'precondition: the broken block became an error card with its buttons');
+  const text = bubbleCopyText(assistantEl);
+  assert.match(text, /not valid JSON/, 'the failure message is copied');
+  assert.match(text, /not json at all/, 'the source the model wrote is copied');
+  assert.match(text, /after/);
+  assert.ok(!text.includes('复制代码') && !text.includes('查看源码'),
+    `the card's buttons and its details header are chrome: ${JSON.stringify(text)}`);
+});
+
+test('regenerate finds the user bubble past every piece of panel chrome the panel left between them — and past nothing else', async () => {
+  inputEl.value = 'regen me';
+  sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 50));
+  lastChatPort.emit({ type: 'DONE', full: 'a reply' });
+  await new Promise((r) => setTimeout(r, 50));
+  const assistantEl = [...messagesEl.querySelectorAll('.msg.assistant')].pop();
+  // What may sit in front of a reply: the wait indicator, the steps fold, a tool line.
+  assistantEl.insertAdjacentHTML('beforebegin',
+    '<div class="wait-indicator"></div><details class="tool-history"><summary>3 steps</summary></details><div class="tool-progress"></div>');
+  const regenBtn = [...assistantEl.querySelectorAll('.msg-actions .msg-action-icon')].find((b) => b.title === 'Regenerate response');
+  assert.ok(regenBtn, 'precondition: the regenerate action exists');
+  let sent = runtimeCalls.length;
+  regenBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.ok(runtimeCalls.slice(sent).some((m) => m.type === 'TRUNCATE_HISTORY_FROM_INDEX'),
+    'the user bubble was found through the chrome, so regenerate went on to truncate the history');
+
+  // Anything that is not registered panel chrome ends the walk: never reach into another turn.
+  assistantEl.insertAdjacentHTML('beforebegin', '<div class="something-unregistered">not chrome</div>');
+  sent = runtimeCalls.length;
+  regenBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(runtimeCalls.slice(sent).some((m) => m.type === 'TRUNCATE_HISTORY_FROM_INDEX'), false,
+    'an unregistered sibling between the bubbles → no user bubble found → nothing is regenerated');
 });
 
 // A small reviewed artwork baseline is intentional here: behavioral tests

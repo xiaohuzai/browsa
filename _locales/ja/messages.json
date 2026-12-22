@@ -1980,4 +1980,11 @@
     "message": "バックグラウンドタスクを開始できませんでした。パネル内で文字起こしします（サイドバーを閉じると中断されます）",
     "description": "Sidepanel: offscreen ASR job"
   }
+,
+  "replyToc": {
+    "message": "目次"
+  },
+  "replyTocTitle": {
+    "message": "この回答の目次：見出し $1 件。クリックして移動"
+  }
 }
