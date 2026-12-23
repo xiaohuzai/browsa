@@ -171,23 +171,20 @@ test('send/stop icon: a one-shot enter on the swapped <svg>, compositor properti
 });
 
 test('overlay motion: no close path cuts a <dialog> off with close() then remove()', async () => {
-  const sources = await Promise.all(['../sidepanel.js', '../lib/sidepanel/ui-utils.js'].map(read));
-  for (const src of sources) {
-    assert.doesNotMatch(src, /\.close\?\.\(\)[^\n]*\n\s*[\w.]+\.remove\(\)/, 'a <dialog> is removed through closeAndRemoveDialog, after its exit');
+  const [panel, uiUtils] = await Promise.all(['../sidepanel.js', '../lib/sidepanel/ui-utils.js'].map(read));
+  for (const src of [panel, uiUtils]) {
+    assert.doesNotMatch(src, /\.close\?\.\(\)[^\n]*\n\s*[\w.]+\.remove\(\)/, 'a <dialog> is removed after its exit, through presentDialog');
     assert.doesNotMatch(src, /\.close\(\); \} [\w.]+\.remove\(\)/);
     // Esc is the native cancel → close event: a listener that removes the node
     // there cuts the exit on that path.
-    assert.doesNotMatch(src, /addEventListener\('close',[^\n]*\.remove\(\)/, "a dialog's close event must go through closeAndRemoveDialog too");
+    assert.doesNotMatch(src, /addEventListener\('close',[^\n]*\.remove\(\)/, "a dialog's close event must wait for the exit too");
   }
-  // crop modal and lightbox: the dismiss path and the dialog's own close event, each.
-  for (const site of [
-    'function closeCrop() { closeAndRemoveDialog(modal); }',
-    "modal.addEventListener('close', () => closeAndRemoveDialog(modal));",
-    'const dismiss = () => closeAndRemoveDialog(dlg);',
-    "dlg.addEventListener('close', () => closeAndRemoveDialog(dlg));",
-  ]) {
-    assert.ok(sources[0].includes(site), `sidepanel.js must route this close path through the helper: ${site}`);
-  }
+  // sidepanel.js shows no dialog itself: the open-attribute fallback and the
+  // close-event listener travel with presentDialog, so a new dialog cannot miss
+  // either. The crop modal's and the lightbox's exits are driven for real in
+  // lib-sidepanel-screenshot-undo and lib-sidepanel-streaming.
+  assert.doesNotMatch(panel, /\.showModal\(/);
+  assert.doesNotMatch(panel, /setAttribute\('open'/);
 });
 
 // ─── presentDialog (lib/sidepanel/ui-utils.js) ───────────────────────────────

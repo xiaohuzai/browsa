@@ -3677,11 +3677,11 @@ dialog.lightbox-overlay:not([open]) {
    not sit in an unguarded shorthand (engines without it drop the whole
    declaration), so all of it is behind @supports: the Chrome 116 floor keeps
    the instant toggle. An exit only plays while the node is still in the
-   document — closeAndRemoveDialog() (ui-utils.js) is what waits for it. A
-   closed dialog leaves the hit test at once: it must not take the click that
-   follows. Nothing scales but the panel modal's card — the lightbox image
-   keeps its own zoom transform (lightbox-zoom.js), and the crop modal is a
-   full-screen tool whose canvas is measured for dragging. */
+   document — presentDialog() (ui-utils.js) is what keeps it there until the
+   exit has played. A closed dialog leaves the hit test at once: it must not
+   take the click that follows. Nothing scales but the panel modal's card — the
+   lightbox image keeps its own zoom transform (lightbox-zoom.js), and the crop
+   modal is a full-screen tool whose canvas is measured for dragging. */
 @supports (overlay: auto) and (transition-behavior: allow-discrete) {
   dialog.panel-modal,
   dialog.crop-modal,

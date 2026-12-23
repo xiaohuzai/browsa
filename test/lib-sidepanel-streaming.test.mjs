@@ -533,3 +533,40 @@ test('回归：发送键的 <svg> 只在状态切换时重建——DONE 之后�
     sendMessageHandler = base;
   }
 });
+
+test('回归：灯箱的两条关闭路（关闭按钮、对话框自己的 close 事件）都等退场放完才移除节点', async () => {
+  // An exit transition only plays while the node is still in the document, so a
+  // close must not take the node out until the exit has played. Stub one running
+  // transition, as Chrome reports it right after the dialog closes.
+  const stubExit = (el) => {
+    let finish;
+    el.getAnimations = ({ subtree } = {}) => (subtree ? [{ transitionProperty: 'opacity', finished: new Promise((r) => { finish = r; }) }] : []);
+    return () => finish();
+  };
+  const img = document.createElement('img');
+  img.src = 'data:image/png;base64,fake';
+  messagesEl.appendChild(img);
+  try {
+    img.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    let dlg = document.querySelector('dialog.lightbox-overlay');
+    assert.ok(dlg, 'a click on an image inside the replies opens the lightbox');
+    let finish = stubExit(dlg);
+    dlg.querySelector('.lightbox-close').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    assert.ok(dlg.isConnected, 'the close button: still in the document while the exit plays');
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(dlg.isConnected, false, 'gone once the exit has played');
+
+    img.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    dlg = document.querySelector('dialog.lightbox-overlay');
+    assert.ok(dlg, 'the lightbox opens again');
+    finish = stubExit(dlg);
+    dlg.dispatchEvent(new dom.window.Event('close')); // Esc: cancel → close() → `close`
+    assert.ok(dlg.isConnected, 'the close event: still in the document while the exit plays');
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(dlg.isConnected, false, 'gone once the exit has played');
+  } finally {
+    img.remove();
+  }
+});
