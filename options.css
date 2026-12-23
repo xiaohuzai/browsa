@@ -211,7 +211,7 @@ main {
   color: var(--fg-dim);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.12s, color 0.12s;
+  transition: background var(--dur-snap), color var(--dur-snap);
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -264,7 +264,7 @@ main {
   content: '▶';
   font-size: 9px;
   color: var(--muted);
-  transition: transform 0.15s;
+  transition: transform var(--t);
   flex-shrink: 0;
 }
 details.provider-group[open] > .provider-group-header::before {
@@ -289,7 +289,7 @@ details.provider-group[open] > .provider-group-header::before {
   padding: 14px 16px;
   position: relative;
   cursor: pointer;
-  transition: background 0.1s;
+  transition: background var(--dur-snap);
 }
 .provider:not(.active):hover { background: var(--hover-bg); }
 .provider::before {
@@ -298,7 +298,7 @@ details.provider-group[open] > .provider-group-header::before {
   left: 0; top: 0; bottom: 0;
   width: 3px;
   background: transparent;
-  transition: background 0.15s;
+  transition: background var(--t);
 }
 /* Red accent bar on hover AND on the active card — same focus affordance for
    both Agent and LLM groups (marks what you're currently focused on). */
@@ -381,13 +381,18 @@ details.provider-group[open] > .provider-group-header::before {
   background: color-mix(in srgb, var(--bg) 88%, var(--bg-2));
   color: var(--fg);
   width: 100%;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .row input:focus,
+  /* Motion (2026-12-24): durations are theme tokens (lib/theme.css). The
+     transition in effect when a style changes is the one that plays, so a
+     focused field snaps its ring in with --dur-fast here and eases it out
+     with the base --t on blur. Tabbing must never wait for a ring. */
 .row select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
+  transition-duration: var(--dur-fast);
 }
 
 /* ── Small spacing/layout utilities (avoid one-off inline styles) ────────── */
@@ -436,13 +441,14 @@ details.provider-group[open] > .provider-group-header::before {
   color: var(--fg);
   width: 100%;
   box-sizing: border-box;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .field input:focus,
 .field select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
+  transition-duration: var(--dur-fast);
 }
 
 /* ── Model ID chips editor ──────────────────────────────────────────────── */
@@ -459,11 +465,12 @@ details.provider-group[open] > .provider-group-header::before {
   border-radius: var(--radius-sm);
   background: var(--bg);
   padding: 6px 10px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .model-chips:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
+  transition-duration: var(--dur-fast);
 }
 .model-chips .chip {
   display: inline-flex;
@@ -588,7 +595,7 @@ details.provider-group[open] > .provider-group-header::before {
   cursor: pointer;
   color: var(--muted);
   font-size: 14px;
-  transition: border-color 0.15s, color 0.15s;
+  transition: border-color var(--t), color var(--t);
 }
 .bridge-row .bridge-row-ping:hover { color: var(--accent); border-color: var(--border); }
 .bridge-row-sub {
@@ -607,12 +614,13 @@ details.provider-group[open] > .provider-group-header::before {
   color: var(--fg);
   width: 100%;
   box-sizing: border-box;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .bridge-row input:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
+  transition-duration: var(--dur-fast);
 }
 .bridge-row .bridge-row-x {
   display: inline-flex;
@@ -626,7 +634,7 @@ details.provider-group[open] > .provider-group-header::before {
   border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--muted);
-  transition: border-color 0.15s, color 0.15s;
+  transition: border-color var(--t), color var(--t);
 }
 .bridge-row .bridge-row-x { color: var(--fg-2, var(--muted)); }
 .bridge-row .bridge-row-x:hover { color: var(--err); border-color: var(--border); }
@@ -657,7 +665,7 @@ details.provider-group[open] > .provider-group-header::before {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.4;
-  transition: border-color 0.15s, color 0.15s;
+  transition: border-color var(--t), color var(--t);
 }
 .bridge-add:hover { border-color: var(--border-strong); color: var(--fg); }
 
@@ -728,12 +736,13 @@ textarea {
   color: var(--fg);
   width: 100%;
   resize: vertical;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 textarea:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
+  transition-duration: var(--dur-fast);
 }
 textarea::placeholder { color: var(--muted); }
 
@@ -748,7 +757,7 @@ button {
   background: var(--surface);
   color: var(--fg-2);
   cursor: pointer;
-  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  transition: border-color var(--t), color var(--t), background var(--t);
   white-space: nowrap;
   letter-spacing: 0.01em;
 }
@@ -812,7 +821,7 @@ input[type="range"] { accent-color: var(--accent); }
   background: var(--bg);
   color: var(--fg);
   width: 140px;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 /* Same treatment for selects — without this the Reply language dropdown in
    the System prompt card rendered with the browser-native (white, dark-mode
@@ -828,13 +837,14 @@ input[type="range"] { accent-color: var(--accent); }
   border-radius: var(--radius-sm);
   background: var(--bg);
   color: var(--fg);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color var(--t), box-shadow var(--t);
 }
 .inline-field input:focus,
 .inline-field select:focus {
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-bg);
+  transition-duration: var(--dur-fast);
 }
 
 /* ── Hover tooltips (? icon) ────────────────────────────────────────────── */
@@ -1030,7 +1040,7 @@ input[type="range"] { accent-color: var(--accent); }
 .advanced-summary::after {
   content: '▶';
   font-size: 10px;
-  transition: transform 0.15s;
+  transition: transform var(--t);
 }
 .advanced-section[open] .advanced-summary::after {
   transform: rotate(90deg);
@@ -1072,3 +1082,15 @@ button:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); 
 }
 .advanced-section > .card + .card { margin-top: 2px; }
 .advanced-summary::first-letter { color: var(--accent); }
+
+/* Reduced motion (2026-12-24): the same blanket as sidepanel.css — the settings
+   page had none, so its chevron rotations and colour fades ran regardless of the
+   OS setting. !important on purpose: it has to win over every transition above. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .001ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: .001ms !important;
+  }
+}
