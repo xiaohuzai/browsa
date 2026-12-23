@@ -1526,9 +1526,10 @@ function setStreamingUI(on) {
     messagesEl.setAttribute('aria-busy', 'true');
   } else {
     // The icon is re-created only on a real swap: the new <svg> carries a
-    // one-shot enter (sidepanel.css .sendbtn > svg), and a turn is torn down
-    // up to three times (DONE's cleanup, onSend's finally, the port's own
-    // onDisconnect) — a re-written icon would replay that enter each time.
+    // one-shot enter (sidepanel.css .sendbtn > svg), and a finished turn is
+    // torn down twice (the port's onDisconnect, then onSend's finally; three
+    // times when the stream ended in an error) — a re-written icon would
+    // replay that enter each time.
     if (sendBtn.classList.contains('is-stopping')) sendBtn.innerHTML = SEND_ICON;
     sendBtn.classList.remove('is-stopping');
     sendBtn.disabled = false;

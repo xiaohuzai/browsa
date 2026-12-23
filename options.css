@@ -383,11 +383,11 @@ details.provider-group[open] > .provider-group-header::before {
   width: 100%;
   transition: border-color var(--t), box-shadow var(--t);
 }
+/* Motion (2026-12-24): durations are theme tokens (lib/theme.css). The
+   transition in effect when a style changes is the one that plays, so a
+   focused field snaps its ring in with --dur-fast here and eases it out
+   with the base --t on blur. Tabbing must never wait for a ring. */
 .row input:focus,
-  /* Motion (2026-12-24): durations are theme tokens (lib/theme.css). The
-     transition in effect when a style changes is the one that plays, so a
-     focused field snaps its ring in with --dur-fast here and eases it out
-     with the base --t on blur. Tabbing must never wait for a ring. */
 .row select:focus {
   outline: none;
   border-color: var(--accent);

@@ -244,10 +244,15 @@ const makeDialog = () => {
   document.body.appendChild(d);
   return { d, closes: () => closed };
 };
-/** A stubbed exit: one running CSSTransition on `opacity`, finished on demand. */
+/**
+ * A stubbed exit: one running CSSTransition on `opacity`, finished on demand.
+ * Honors the `subtree` option the way Chrome does — the transitions are on the
+ * dialog and its descendants (the panel modal scales a child), so a caller
+ * that does not ask for the subtree gets nothing and drops the node at once.
+ */
 const stubExit = (d) => {
   let finish;
-  d.getAnimations = () => [{ transitionProperty: 'opacity', finished: new Promise((r) => { finish = r; }) }];
+  d.getAnimations = ({ subtree } = {}) => (subtree ? [{ transitionProperty: 'opacity', finished: new Promise((r) => { finish = r; }) }] : []);
   return () => finish();
 };
 
@@ -274,6 +279,19 @@ test('closeAndRemoveDialog: a looping keyframe inside the dialog never holds the
   d.getAnimations = () => [{ animationName: 'spin', finished: new Promise(() => {}) }];
   closeAndRemoveDialog(d);
   assert.equal(d.isConnected, false, 'only transitions are waited for');
+});
+
+test('closeAndRemoveDialog: an exit running on a child counts too — the panel modal scales its card, not the dialog', async () => {
+  const { d } = makeDialog();
+  d.appendChild(document.createElement('div'));
+  let finish;
+  // Nothing runs on the dialog itself here; the card is still scaling down.
+  d.getAnimations = ({ subtree } = {}) => (subtree ? [{ transitionProperty: 'transform', finished: new Promise((r) => { finish = r; }) }] : []);
+  closeAndRemoveDialog(d);
+  assert.ok(d.isConnected, 'the card has not finished: the node stays');
+  finish();
+  await tick(); await tick();
+  assert.equal(d.isConnected, false);
 });
 
 test('closeAndRemoveDialog: an exit that never reports an end still drops the node (bounded wait)', async () => {

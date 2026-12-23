@@ -493,10 +493,10 @@ test('source pin: stream-addressing sites use the stream\'s tabId, never bare cu
 
 test('回归：发送键的 <svg> 只在状态切换时重建——DONE 之后的两次冗余收尾都不换新图标', async () => {
   // The new <svg> carries a one-shot enter (sidepanel.css `.sendbtn > svg`).
-  // A turn is torn down up to three times: DONE's own cleanup, onSend's
+  // A finished turn is torn down twice: the port's onDisconnect, then onSend's
   // finally (when the CHAT sendMessage resolves — the end of the turn in the
-  // real worker), and the port's onDisconnect. A re-written icon would replay
-  // the enter on each of the latter two.
+  // real worker); a stream that ended in an error adds the stream's own
+  // cleanup. A re-written icon would replay the enter on each of those.
   //
   // This file's CHAT mock resolves at once, which runs onSend's finally within
   // a few ms of the send — hold it, as the worker does, until the turn is over.
