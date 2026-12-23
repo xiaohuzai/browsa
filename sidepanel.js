@@ -10,7 +10,7 @@ import { ICONS } from './lib/sidepanel/icons.js';
 import { createTurnChrome, addProviderChip } from './lib/sidepanel/turn-chrome.js';
 import { isPanelChrome } from './lib/sidepanel/panel-chrome.js';
 import { hidxAssign, hidxBump, hidxDecrement, hidxResetTo, hidxCurrent, hidxShiftAfter } from './lib/sidepanel/history-index.js';
-import { $, escM, _copyText, showToast, showConfirmDialog, openPanelDialog, sendMessage, isImeComposing, scheduleIdle, buildModeButton } from './lib/sidepanel/ui-utils.js';
+import { $, escM, _copyText, showToast, showConfirmDialog, openPanelDialog, closeAndRemoveDialog, sendMessage, isImeComposing, scheduleIdle, buildModeButton } from './lib/sidepanel/ui-utils.js';
 import {
   renderSafe, renderStreamingSafe, preloadChartVendors, chartVendorLangs, finishBubble,
   addCodeCopyButtons, linkifyTimestamps, disposeChartObservers, disposeMolstarViewers, disposeRenderInstancesIn,
@@ -1525,7 +1525,11 @@ function setStreamingUI(on) {
     messagesEl.setAttribute('aria-live', 'off');
     messagesEl.setAttribute('aria-busy', 'true');
   } else {
-    sendBtn.innerHTML = SEND_ICON;
+    // The icon is re-created only on a real swap: the new <svg> carries a
+    // one-shot enter (sidepanel.css .sendbtn > svg), and a turn is torn down
+    // up to three times (DONE's cleanup, onSend's finally, the port's own
+    // onDisconnect) — a re-written icon would replay that enter each time.
+    if (sendBtn.classList.contains('is-stopping')) sendBtn.innerHTML = SEND_ICON;
     sendBtn.classList.remove('is-stopping');
     sendBtn.disabled = false;
     sendBtn.title = '';
@@ -2636,11 +2640,10 @@ function showScreenshotCropUI({ imageDataUrl, metaUrl, metaTitle }, onConfirm) {
   // Escape hatches wired BEFORE the image loads — cancel, the native dialog
   // 'close' event, and onerror below. These used to live inside img.onload, so
   // a failed/slow image load left a modal with no operable button at all.
-  function closeCrop() {
-    try { modal.close?.(); } catch (_) {} // close 事件统一收尾；remove 兜底 jsdom
-    modal.remove();
-  }
-  modal.addEventListener('close', () => modal.remove());
+  // Both roads go through closeAndRemoveDialog: the exit transition needs the
+  // node to stay rendered, and engines that start none remove it at once.
+  function closeCrop() { closeAndRemoveDialog(modal); }
+  modal.addEventListener('close', () => closeAndRemoveDialog(modal));
   cancelBtn.addEventListener('click', closeCrop);
 
   const img = new Image();
@@ -3933,7 +3936,7 @@ function showImageLightbox(src, alt) {
   const closeBtn = document.createElement('button');
   closeBtn.className = 'lightbox-close';
   closeBtn.innerHTML = ICONS.close;
-  const dismiss = () => { try { dlg.close?.(); } catch (_) {} dlg.remove(); };
+  const dismiss = () => closeAndRemoveDialog(dlg);
   closeBtn.addEventListener('click', dismiss);
   dlg.appendChild(img);
   dlg.appendChild(closeBtn);
@@ -3943,7 +3946,7 @@ function showImageLightbox(src, alt) {
   const zoom = attachLightboxZoom(img, dlg);
   dlg.addEventListener('click', (e) => { if (e.target === dlg && !zoom.consumeDraggedClick()) dismiss(); });
   dlg.addEventListener('cancel', (e) => { e.preventDefault(); dlg.close(); });
-  dlg.addEventListener('close', () => dlg.remove());
+  dlg.addEventListener('close', () => closeAndRemoveDialog(dlg));
   document.body.appendChild(dlg);
   if (typeof dlg.showModal === 'function') dlg.showModal();
   else dlg.setAttribute('open', '');

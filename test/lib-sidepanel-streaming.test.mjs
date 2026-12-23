@@ -490,3 +490,46 @@ test('source pin: stream-addressing sites use the stream\'s tabId, never bare cu
   assert.doesNotMatch(src, /type: 'STREAM_ABORT', tabId: currentTabId/,
     'the bare-currentTabId abort shape must never come back');
 });
+
+test('回归：发送键的 <svg> 只在状态切换时重建——DONE 之后的两次冗余收尾都不换新图标', async () => {
+  // The new <svg> carries a one-shot enter (sidepanel.css `.sendbtn > svg`).
+  // A turn is torn down up to three times: DONE's own cleanup, onSend's
+  // finally (when the CHAT sendMessage resolves — the end of the turn in the
+  // real worker), and the port's onDisconnect. A re-written icon would replay
+  // the enter on each of the latter two.
+  //
+  // This file's CHAT mock resolves at once, which runs onSend's finally within
+  // a few ms of the send — hold it, as the worker does, until the turn is over.
+  const base = sendMessageHandler;
+  let releaseChat = null;
+  sendMessageHandler = async (msg) => {
+    const res = await base(msg);
+    if (msg.type === 'CHAT') await new Promise((r) => { releaseChat = r; });
+    return res;
+  };
+  try {
+    inputEl.value = 'icon identity';
+    sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(sendBtn.classList.contains('is-stopping'), 'streaming: the button is Stop');
+    const stopSvg = sendBtn.querySelector('svg');
+    assert.ok(stopSvg, 'the stop icon is an <svg>');
+    lastChatPort.emit({ type: 'CHUNK', delta: 'hi' });
+    lastChatPort.emit({ type: 'DONE', full: 'hi' });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(!sendBtn.classList.contains('is-stopping'), 'done: the button is Send again');
+    const sendSvg = sendBtn.querySelector('svg');
+    assert.notEqual(sendSvg, stopSvg, 'the swap really replaced the node');
+
+    releaseChat(); // onSend's finally: the CHAT round trip is over
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(sendBtn.querySelector('svg'), sendSvg, 'onSend\'s own teardown must not rebuild the icon');
+    lastChatPort.disconnect(); // the worker closes the port after DONE
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(sendBtn.querySelector('svg'), sendSvg, 'nor must the port\'s onDisconnect');
+    assert.ok(!sendBtn.classList.contains('is-stopping'), 'and the catch-all teardown still ran');
+  } finally {
+    releaseChat?.();
+    sendMessageHandler = base;
+  }
+});
