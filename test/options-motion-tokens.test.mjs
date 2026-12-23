@@ -7,12 +7,12 @@
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { stripComments, rules } from './helpers/stylesheet.mjs';
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8');
 const css = read('../options.css');
 const theme = read('../lib/theme.css');
-const strip = (src) => src.replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' ')); // keep line breaks
-const code = strip(css);
+const code = stripComments(css);
 
 // `transition: a var(--t), b var(--t);` / `animation: x var(--dur-base) …;`
 const TIMED = /(?:^|[;{}])\s*((?:transition|animation)(?:-duration|-delay)?)\s*:\s*([^;{}]+);/g;
@@ -23,9 +23,9 @@ const tokensOf = (value) => [...value.matchAll(/var\((--[\w-]+)/g)].map((m) => m
 // must stay; it is pinned by its own test against sidepanel.css.
 const authored = (src) => timedDeclarations(src).filter((d) => !/!important/.test(d.value));
 
-// flat rule blocks; nested at-rules lose their wrapper, their inner rules parse
-const rules = (src) => [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-  .map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()).filter(Boolean), body: m[2] }));
+// Every style rule at any depth — the inside of the page's @media blocks too.
+const allRules = (fragment) => rules(fragment)
+  .flatMap((r) => (r.prelude.startsWith('@') ? allRules(r.body) : [{ selectors: r.prelude.split(',').map((s) => s.trim()).filter(Boolean), body: r.body }]));
 
 test('options.css: no transition or animation declaration carries a literal time', () => {
   const timed = authored(code);
@@ -45,7 +45,7 @@ test('options.css: every duration is a token lib/theme.css defines', () => {
 
 // The 3px ring a focused field paints, and the rules that paint it.
 const RING = 'box-shadow: 0 0 0 3px var(--accent-bg)';
-const ringRules = () => rules(code).filter((r) => r.selectors.some((s) => /:focus(-with)?\b/.test(s)) && r.body.includes(RING));
+const ringRules = () => allRules(code).filter((r) => r.selectors.some((s) => /:focus(-with)?\b/.test(s)) && r.body.includes(RING));
 const SNAP = /transition-duration\s*:\s*var\(--dur-fast\)/;
 
 test('every rule that paints the focus ring snaps it in with --dur-fast', () => {
@@ -58,7 +58,7 @@ test('every rule that paints the focus ring snaps it in with --dur-fast', () => 
 test('the ring still eases out on blur: each ring rule has a base rule transitioning box-shadow with --t', () => {
   // The transition in effect when the style changes is the one that plays:
   // the :focus rule's --dur-fast on the way in, the base rule's --t on the way out.
-  const bases = rules(code)
+  const bases = allRules(code)
     .filter((r) => r.selectors.every((s) => !/:focus/.test(s)) && /transition\s*:[^;]*\bbox-shadow var\(--t\)/.test(r.body))
     .flatMap((r) => r.selectors);
   for (const r of ringRules()) {
@@ -74,7 +74,7 @@ test('options.css carries the panel\'s reduced-motion blanket, declaration for d
     const m = src.match(/@media \(prefers-reduced-motion: reduce\)\s*\{\s*\*,\s*\*::before,\s*\*::after\s*\{([^}]*)\}/);
     return m ? m[1].split('\n').map((l) => l.trim()).filter(Boolean) : null;
   };
-  const panel = blanket(strip(read('../sidepanel.css')));
+  const panel = blanket(stripComments(read('../sidepanel.css')));
   assert.ok(panel, 'sidepanel.css: the blanket this test mirrors has moved');
   assert.deepEqual(blanket(code), panel, 'reduced motion must zero every transition here as it does in the panel');
   // Nothing else may raise a motion declaration to !important: a more specific

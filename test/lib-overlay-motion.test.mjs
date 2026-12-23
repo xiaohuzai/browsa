@@ -18,41 +18,11 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 
-const read = (rel) => readFile(new URL(rel, import.meta.url), 'utf8');
-const css = (await read('../sidepanel.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+import { stripComments, rules, declarations, styleRules, rule } from './helpers/stylesheet.mjs';
 
-// ─── a little stylesheet reader ─────────────────────────────────────────────
-/** Top-level rules of a fragment: [{ prelude, body }], braces balanced. */
-function rules(text) {
-  const out = [];
-  let depth = 0, start = 0, open = -1;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === '{') { if (depth === 0) open = i; depth++; }
-    else if (c === '}') {
-      depth--;
-      if (depth === 0) { out.push({ prelude: text.slice(start, open).trim(), body: text.slice(open + 1, i) }); start = i + 1; }
-    }
-  }
-  return out;
-}
-function declsOf(body) {
-  const map = new Map();
-  for (const part of body.split(';')) {
-    const i = part.indexOf(':');
-    if (i > 0) map.set(part.slice(0, i).trim(), part.slice(i + 1).trim());
-  }
-  return map;
-}
-/** Style rules only, one entry per comma-separated selector. */
-const styleRules = (text) => rules(text)
-  .filter((r) => !r.prelude.startsWith('@'))
-  .flatMap((r) => r.prelude.split(',').map((selector) => ({ selector: selector.trim(), decls: declsOf(r.body) })));
-const pick = (list, selector) => {
-  const hit = list.find((r) => r.selector === selector);
-  assert.ok(hit, `rule "${selector}" not found`);
-  return hit.decls;
-};
+const read = (rel) => readFile(new URL(rel, import.meta.url), 'utf8');
+const css = stripComments(await read('../sidepanel.css'));
+
 const GUARD = 'transition-behavior: allow-discrete';
 const isGuard = (r) => r.prelude.startsWith('@supports') && r.prelude.includes(GUARD);
 const top = rules(css);
@@ -99,8 +69,8 @@ test('overlay motion: a guard that moves a top-layer surface requires overlay su
 
 test('overlay motion: the three <dialog>s fade in on the base clock and out on the snap clock; only the panel card scales', () => {
   for (const s of DIALOGS) {
-    const closed = pick(G, s);
-    const open = pick(G, `${s}[open]`);
+    const closed = rule(G, s);
+    const open = rule(G, `${s}[open]`);
     assert.deepEqual(transitionProps(closed), ['opacity', 'display', 'overlay'], `${s}: the closed state's transition list`);
     for (const prop of ['display', 'overlay']) assert.ok(transitionOf(closed, prop).endsWith('allow-discrete'), `${s}: ${prop} must be allow-discrete, or the top layer drops the node at once`);
     assert.equal((closed.get('transition').match(/var\(--dur-snap\)/g) || []).length, 3, `${s}: the way out runs on --dur-snap`);
@@ -109,16 +79,16 @@ test('overlay motion: the three <dialog>s fade in on the base clock and out on t
     assert.equal(open.get('opacity'), '1');
     assert.equal(open.get('pointer-events'), 'auto');
     assert.equal(open.get('transition-duration'), OPEN_CLOCK, `${s}: the way in is longer than the way out`);
-    assert.equal(pick(S, `${s}[open]`).get('opacity'), '0', `${s}: the entry starts transparent (@starting-style)`);
+    assert.equal(rule(S, `${s}[open]`).get('opacity'), '0', `${s}: the entry starts transparent (@starting-style)`);
     assert.equal(closed.has('transform'), false, `${s}: nothing scales — the lightbox image has its own zoom transform, the crop canvas is measured for dragging`);
   }
-  const card = pick(G, 'dialog.panel-modal > *');
-  const cardOpen = pick(G, 'dialog.panel-modal[open] > *');
+  const card = rule(G, 'dialog.panel-modal > *');
+  const cardOpen = rule(G, 'dialog.panel-modal[open] > *');
   assert.deepEqual(transitionProps(card), ['transform']);
   assert.equal(card.get('transform'), 'scale(0.96)');
   assert.equal(cardOpen.get('transform'), 'none');
   assert.equal(cardOpen.get('transition-duration'), OPEN_CLOCK);
-  assert.equal(pick(S, 'dialog.panel-modal[open] > *').get('transform'), 'scale(0.96)', 'the card scales up from 0.96');
+  assert.equal(rule(S, 'dialog.panel-modal[open] > *').get('transform'), 'scale(0.96)', 'the card scales up from 0.96');
   assert.equal(G.some((r) => /^dialog\.(crop-modal|lightbox-overlay)( |$)/.test(r.selector) && r.decls.has('transform')), false, 'no child of the lightbox or the crop modal scales');
 });
 
@@ -134,7 +104,7 @@ test('overlay motion: @starting-style describes entries only — an exit is the 
 
 test('overlay motion: the drawers and the scrim animate out while `hidden` / the class still land synchronously', () => {
   for (const s of DRAWERS) {
-    const hidden = pick(G, `${s}[hidden]`);
+    const hidden = rule(G, `${s}[hidden]`);
     assert.equal(hidden.get('translate'), '100% 0', `${s}: the way out is the slide-in reversed`);
     assert.equal(hidden.get('opacity'), '0');
   }
@@ -147,15 +117,15 @@ test('overlay motion: the drawers and the scrim animate out while `hidden` / the
   }
   // `hidden` is still how they close — the attribute is untouched, only its paint is stretched.
   for (const s of DRAWERS) assert.match(outside, new RegExp(`${s.replace(/[.]/g, '\\.')}\\[hidden\\] \\{ display: none !important; \\}`));
-  const scrim = pick(G, '.sessions-backdrop');
-  const active = pick(G, '.sessions-backdrop.active');
+  const scrim = rule(G, '.sessions-backdrop');
+  const active = rule(G, '.sessions-backdrop.active');
   assert.deepEqual(transitionProps(scrim), ['opacity', 'display']);
   assert.ok(transitionOf(scrim, 'display').endsWith('allow-discrete'));
   assert.equal(scrim.get('opacity'), '0');
   assert.equal(scrim.get('pointer-events'), 'none', 'an inactive scrim is out of the hit test at once');
   assert.equal(active.get('opacity'), '1');
   assert.equal(active.get('pointer-events'), 'auto');
-  assert.equal(pick(S, '.sessions-backdrop.active').get('opacity'), '0', 'the scrim fades in with the drawer');
+  assert.equal(rule(S, '.sessions-backdrop.active').get('opacity'), '0', 'the scrim fades in with the drawer');
 });
 
 test('overlay motion: the entries that work on every Chrome stay outside the guard', () => {
@@ -167,8 +137,8 @@ test('overlay motion: the entries that work on every Chrome stay outside the gua
   const keyframe = rules(outside).find((r) => r.prelude === '@keyframes slideInRight');
   assert.ok(keyframe, 'slideInRight must stay a keyframe outside the guard');
   const frames = rules(keyframe.body);
-  assert.equal(declsOf(frames[0].body).get('translate'), '100% 0', 'the entry animates `translate`, the property the exit transitions: an animation wins over a transition, so a reopen takes the keyframe alone');
-  assert.equal(declsOf(frames[0].body).has('transform'), false);
+  assert.equal(declarations(frames[0].body).get('translate'), '100% 0', 'the entry animates `translate`, the property the exit transitions: an animation wins over a transition, so a reopen takes the keyframe alone');
+  assert.equal(declarations(frames[0].body).has('transform'), false);
 });
 
 test('overlay motion: nothing behind the guard uses !important — the global prefers-reduced-motion blanket must keep winning', () => {
@@ -178,26 +148,26 @@ test('overlay motion: nothing behind the guard uses !important — the global pr
 });
 
 test('overlay motion: the 目录 popover opens on the base clock, closes on the snap clock, and arrives from its trigger', () => {
-  const closed = pick(G, '.reply-toc[popover]');
-  const open = pick(G, '.reply-toc[popover]:popover-open');
+  const closed = rule(G, '.reply-toc[popover]');
+  const open = rule(G, '.reply-toc[popover]:popover-open');
   assert.deepEqual(transitionProps(closed), ['opacity', 'transform', 'display', 'overlay']);
   for (const prop of ['display', 'overlay']) assert.ok(transitionOf(closed, prop).endsWith('allow-discrete'));
   assert.equal(closed.get('transform'), 'translateY(var(--toc-from)) scale(0.98)');
   assert.equal(closed.get('--toc-from'), '4px', 'below the chip: the list rises into place');
-  assert.equal(pick(G, '.reply-toc[popover][data-side="top"]').get('--toc-from'), '-4px', 'flipped up: it drops into place — from the side the trigger is on');
+  assert.equal(rule(G, '.reply-toc[popover][data-side="top"]').get('--toc-from'), '-4px', 'flipped up: it drops into place — from the side the trigger is on');
   assert.equal(open.get('opacity'), '1');
   assert.equal(open.get('transform'), 'none');
   assert.equal(open.get('transition-duration'), OPEN_CLOCK);
-  assert.equal(pick(S, '.reply-toc[popover]:popover-open').get('transform'), 'translateY(var(--toc-from)) scale(0.98)', 'the entry starts where the exit ends');
+  assert.equal(rule(S, '.reply-toc[popover]:popover-open').get('transform'), 'translateY(var(--toc-from)) scale(0.98)', 'the entry starts where the exit ends');
 });
 
 test('send/stop icon: a one-shot enter on the swapped <svg>, compositor properties only, landing on the resting style', () => {
-  assert.equal(pick(styleRules(outside), '.sendbtn > svg').get('animation'), 'icon-swap-in var(--dur-snap) var(--ease-swift)');
+  assert.equal(rule(styleRules(outside), '.sendbtn > svg').get('animation'), 'icon-swap-in var(--dur-snap) var(--ease-swift)');
   const keyframe = rules(outside).find((r) => r.prelude === '@keyframes icon-swap-in');
   assert.ok(keyframe, 'icon-swap-in keyframes not found');
   const frames = rules(keyframe.body);
   assert.deepEqual(frames.map((f) => f.prelude), ['from'], 'a `from` only: it lands on the icon\'s own style, never a value of its own');
-  assert.deepEqual([...declsOf(frames[0].body).keys()].sort(), ['filter', 'opacity', 'transform']);
+  assert.deepEqual([...declarations(frames[0].body).keys()].sort(), ['filter', 'opacity', 'transform']);
 });
 
 test('overlay motion: no close path cuts a <dialog> off with close() then remove()', async () => {
