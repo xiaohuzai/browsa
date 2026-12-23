@@ -11,13 +11,13 @@
 //      guard never uses !important, so the global prefers-reduced-motion
 //      blanket still wins;
 //   3. a <dialog> exit only plays while the node is in the document, so every
-//      close path goes through closeAndRemoveDialog() — never close()+remove().
+//      <dialog> is presented through presentDialog(), which keeps the node for
+//      the exit on every close path — never close()+remove().
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
-
 import { stripComments, rules, declarations, styleRules, rule } from './helpers/stylesheet.mjs';
 
 const read = (rel) => readFile(new URL(rel, import.meta.url), 'utf8');
@@ -188,10 +188,9 @@ test('overlay motion: no close path cuts a <dialog> off with close() then remove
   ]) {
     assert.ok(sources[0].includes(site), `sidepanel.js must route this close path through the helper: ${site}`);
   }
-  assert.match(sources[1], /resolveResult\(value\);\s*closeAndRemoveDialog\(dialog\);/, 'openPanelDialog.close() settles, then lets the node out through the helper');
 });
 
-// ─── closeAndRemoveDialog (lib/sidepanel/ui-utils.js) ───────────────────────
+// ─── presentDialog (lib/sidepanel/ui-utils.js) ───────────────────────────────
 
 const dom = new JSDOM('<!doctype html><html><body><button id="invoker">open</button></body></html>', { url: 'http://localhost/' });
 globalThis.window = dom.window;
@@ -201,18 +200,26 @@ Object.defineProperty(globalThis, 'navigator', { value: dom.window.navigator, wr
 globalThis.Node = dom.window.Node;
 globalThis.chrome = { runtime: { sendMessage: (msg, cb) => cb({ ok: true, data: {} }), lastError: undefined } };
 
-const { openPanelDialog, closeAndRemoveDialog } = await import('../lib/sidepanel/ui-utils.js');
+const { openPanelDialog, presentDialog } = await import('../lib/sidepanel/ui-utils.js');
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-/** A dialog that stands in for Chrome's: close() drops the open attribute. */
-const makeDialog = () => {
+/**
+ * Chrome's two methods, which jsdom lacks: showModal() opens the dialog;
+ * close() drops the open attribute, reports `close` and — as in the browser —
+ * does nothing on a dialog that is already closed.
+ */
+function chromeShowModal() { this.setAttribute('open', ''); }
+function chromeClose() {
+  if (!this.hasAttribute('open')) return;
+  this.removeAttribute('open');
+  this.dispatchEvent(new dom.window.Event('close'));
+}
+const makeDialog = ({ showModal = true } = {}) => {
   const d = document.createElement('dialog');
-  d.setAttribute('open', '');
-  let closed = 0;
-  d.close = () => { closed++; d.removeAttribute('open'); };
-  document.body.appendChild(d);
-  return { d, closes: () => closed };
+  if (showModal) d.showModal = chromeShowModal;
+  d.close = chromeClose;
+  return d;
 };
 /**
  * A stubbed exit: one running CSSTransition on `opacity`, finished on demand.
@@ -226,62 +233,103 @@ const stubExit = (d) => {
   return () => finish();
 };
 
-test('closeAndRemoveDialog: no exit transition (jsdom, the Chrome 116 floor, reduced motion) → the node goes at once', () => {
-  const { d, closes } = makeDialog();
-  closeAndRemoveDialog(d);
-  assert.equal(closes(), 1);
+test('presentDialog: an engine without showModal (jsdom) gets the open attribute, and native says so', () => {
+  const d = makeDialog({ showModal: false });
+  const { close, native } = presentDialog(d);
+  assert.equal(native, false, 'only on this path does a caller wire Esc itself — the top layer owns it otherwise');
+  assert.ok(d.hasAttribute('open'));
+  assert.ok(d.parentNode === document.body, 'it is in the document');
+  close();
+  assert.equal(d.isConnected, false, 'nothing to wait for: the node goes at once');
+});
+
+test('presentDialog: showModal() opens it once it is in the document — the top layer refuses a detached dialog', () => {
+  const d = makeDialog();
+  const seen = [];
+  d.showModal = function () { seen.push(this.isConnected); chromeShowModal.call(this); };
+  assert.equal(presentDialog(d).native, true);
+  assert.deepEqual(seen, [true]);
+  assert.ok(d.hasAttribute('open'));
+});
+
+test('presentDialog: an engine that starts no exit transition (jsdom, the Chrome 116 floor) drops the node at once', () => {
+  const d = makeDialog();
+  presentDialog(d).close();
+  assert.equal(d.hasAttribute('open'), false, 'closed');
   assert.equal(d.isConnected, false, 'without a transition there is nothing to wait for');
 });
 
-test('closeAndRemoveDialog: a running exit transition keeps the node in the document until it has played', async () => {
-  const { d, closes } = makeDialog();
+test('presentDialog: a running exit transition keeps the node in the document until it has played', async () => {
+  const d = makeDialog();
   const finish = stubExit(d);
-  closeAndRemoveDialog(d);
-  assert.equal(closes(), 1);
+  const { close } = presentDialog(d);
+  close();
   assert.ok(d.isConnected, 'still rendered while its exit plays');
   finish();
   await tick(); await tick();
   assert.equal(d.isConnected, false, 'dropped once the transition finished');
 });
 
-test('closeAndRemoveDialog: a looping keyframe inside the dialog never holds the node', () => {
-  const { d } = makeDialog();
+test("presentDialog: the dialog's own close — what Esc comes to — plays the exit too, with no help from the caller", async () => {
+  // Esc on a modal <dialog>: cancel → the browser's close() → `close`. The
+  // listener that keeps the node for the exit travels with presentDialog; this
+  // is what a call site cannot forget.
+  const d = makeDialog();
+  const finish = stubExit(d);
+  presentDialog(d);
+  d.close();
+  assert.ok(d.isConnected, 'still rendered while its exit plays');
+  finish();
+  await tick(); await tick();
+  assert.equal(d.isConnected, false, 'dropped once the transition finished');
+});
+
+test("presentDialog: the dialog's own close with no exit to play (reduced motion) drops the node at once", () => {
+  const d = makeDialog();
+  presentDialog(d);
+  d.close();
+  assert.equal(d.isConnected, false);
+});
+
+test('presentDialog: a looping keyframe inside the dialog never holds the node', () => {
+  const d = makeDialog();
   d.getAnimations = () => [{ animationName: 'spin', finished: new Promise(() => {}) }];
-  closeAndRemoveDialog(d);
+  presentDialog(d).close();
   assert.equal(d.isConnected, false, 'only transitions are waited for');
 });
 
-test('closeAndRemoveDialog: an exit running on a child counts too — the panel modal scales its card, not the dialog', async () => {
-  const { d } = makeDialog();
+test('presentDialog: an exit running on a child counts too — the panel modal scales its card, not the dialog', async () => {
+  const d = makeDialog();
   d.appendChild(document.createElement('div'));
   let finish;
   // Nothing runs on the dialog itself here; the card is still scaling down.
   d.getAnimations = ({ subtree } = {}) => (subtree ? [{ transitionProperty: 'transform', finished: new Promise((r) => { finish = r; }) }] : []);
-  closeAndRemoveDialog(d);
+  presentDialog(d).close();
   assert.ok(d.isConnected, 'the card has not finished: the node stays');
   finish();
   await tick(); await tick();
   assert.equal(d.isConnected, false);
 });
 
-test('closeAndRemoveDialog: an exit that never reports an end still drops the node (bounded wait)', async () => {
-  const { d } = makeDialog();
+test('presentDialog: an exit that never reports an end still drops the node (bounded wait)', async () => {
+  const d = makeDialog();
   d.getAnimations = () => [{ transitionProperty: 'opacity', finished: new Promise(() => {}) }];
-  closeAndRemoveDialog(d);
+  presentDialog(d).close();
   assert.ok(d.isConnected, 'waiting at first');
   await wait(700);
   assert.equal(d.isConnected, false, 'the wait is bounded');
 });
 
-test('closeAndRemoveDialog: calling it again from the dialog\'s own close event is harmless', async () => {
-  const { d, closes } = makeDialog();
+test('presentDialog: close() called twice — its own close event, then the caller, as openPanelDialog does on Esc — is harmless', async () => {
+  const d = makeDialog();
   const finish = stubExit(d);
-  closeAndRemoveDialog(d);
-  closeAndRemoveDialog(d);
-  assert.equal(closes(), 2, 'close() is idempotent on a closed dialog in the browser too');
+  const { close } = presentDialog(d);
+  close();
+  close();
+  assert.ok(d.isConnected, 'the exit is still playing after both');
   finish();
   await tick(); await tick();
-  assert.equal(d.isConnected, false);
+  assert.equal(d.isConnected, false, 'and the node is gone once');
 });
 
 test('openPanelDialog: close() settles at once and returns focus; the node leaves after its exit', async () => {
@@ -299,4 +347,30 @@ test('openPanelDialog: close() settles at once and returns focus; the node leave
   await tick(); await tick();
   assert.equal(dialog.isConnected, false, 'and is gone once the exit played');
   assert.equal(document.querySelector('dialog.panel-modal'), null);
+});
+
+test("openPanelDialog: Esc — the dialog's own close event — settles with onCancel, returns focus, and still plays the exit", async () => {
+  // jsdom has no showModal(), so openPanelDialog takes its fallback there and
+  // never hears a `close` event. Lend the prototype Chrome's two methods.
+  const proto = dom.window.HTMLDialogElement.prototype;
+  proto.showModal = chromeShowModal;
+  proto.close = chromeClose;
+  try {
+    const invoker = document.getElementById('invoker');
+    invoker.focus();
+    const body = document.createElement('div');
+    body.textContent = 'card';
+    const { dialog, result } = openPanelDialog({ body, onCancel: 'cancelled' });
+    const finish = stubExit(dialog);
+    dialog.close(); // cancel → close() → `close`
+    assert.equal(await result, 'cancelled', 'Esc is a cancel, delivered through the close event');
+    assert.equal(document.activeElement, invoker, 'focus goes back at once');
+    assert.ok(dialog.isConnected, 'the node stays for its exit');
+    finish();
+    await tick(); await tick();
+    assert.equal(dialog.isConnected, false, 'and is gone once the exit played');
+  } finally {
+    delete proto.showModal;
+    delete proto.close;
+  }
 });
