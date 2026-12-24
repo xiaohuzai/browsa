@@ -429,6 +429,23 @@ test('触屏的列表行更高（44px）：同一个贴底入口，鼠标下放�
   }
 });
 
+test('浮层记下自己开在入口的哪一侧：向上翻是 top、向下开是 bottom（进场方向跟着触发点，见 sidepanel.css）', async () => {
+  const SIX = ['一', '二', '三', '四', '五', '六'].map((n) => `## ${n}\n\n内容${n}。`).join('\n\n');
+  const el = await makeBubble(SIX);
+  const chip = chipOf(el);
+  chip.getBoundingClientRect = () => rect({ left: 129, right: 180, top: 687, bottom: 704 });
+  dom.window.innerWidth = 460; dom.window.innerHeight = 900;
+  try {
+    click(chip);
+    assert.equal(pop().dataset.side, 'top', '6 headings near the bottom → up: the list sits above the chip');
+    closeToc();
+    const three = await makeBubble('## 甲\n\n一。\n\n## 乙\n\n二。\n\n## 丙\n\n三。');
+    chipOf(three).getBoundingClientRect = () => rect({ left: 129, right: 180, top: 687, bottom: 704 });
+    click(chipOf(three));
+    assert.equal(pop().dataset.side, 'bottom', '3 headings → below the chip');
+  } finally { dom.window.innerWidth = 1024; dom.window.innerHeight = 768; }
+});
+
 // ─── jump ──────────────────────────────────────────────────────────────────
 test('点列表项：浮层关闭、滚到该标题、焦点移过去、闪一下', async () => {
   const el = await makeBubble();

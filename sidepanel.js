@@ -10,7 +10,7 @@ import { ICONS } from './lib/sidepanel/icons.js';
 import { createTurnChrome, addProviderChip } from './lib/sidepanel/turn-chrome.js';
 import { isPanelChrome } from './lib/sidepanel/panel-chrome.js';
 import { hidxAssign, hidxBump, hidxDecrement, hidxResetTo, hidxCurrent, hidxShiftAfter } from './lib/sidepanel/history-index.js';
-import { $, escM, _copyText, showToast, showConfirmDialog, openPanelDialog, sendMessage, isImeComposing, scheduleIdle, buildModeButton } from './lib/sidepanel/ui-utils.js';
+import { $, escM, _copyText, showToast, showConfirmDialog, openPanelDialog, presentDialog, sendMessage, isImeComposing, scheduleIdle, buildModeButton } from './lib/sidepanel/ui-utils.js';
 import {
   renderSafe, renderStreamingSafe, preloadChartVendors, chartVendorLangs, finishBubble,
   addCodeCopyButtons, linkifyTimestamps, disposeChartObservers, disposeMolstarViewers, disposeRenderInstancesIn,
@@ -1525,7 +1525,12 @@ function setStreamingUI(on) {
     messagesEl.setAttribute('aria-live', 'off');
     messagesEl.setAttribute('aria-busy', 'true');
   } else {
-    sendBtn.innerHTML = SEND_ICON;
+    // The icon is re-created only on a real swap: the new <svg> carries a
+    // one-shot enter (sidepanel.css .sendbtn > svg), and a finished turn is
+    // torn down twice (the port's onDisconnect, then onSend's finally; three
+    // times when the stream ended in an error) — a re-written icon would
+    // replay that enter each time.
+    if (sendBtn.classList.contains('is-stopping')) sendBtn.innerHTML = SEND_ICON;
     sendBtn.classList.remove('is-stopping');
     sendBtn.disabled = false;
     sendBtn.title = '';
@@ -2606,7 +2611,6 @@ async function resumeInFlightStream(tabId) {
  */
 function showScreenshotCropUI({ imageDataUrl, metaUrl, metaTitle }, onConfirm) {
   // <dialog>（top-layer）：Esc（cancel 事件）此前不关闭裁剪界面，现免费获得。
-  // jsdom 无 showModal → open 属性兜底。
   const modal = document.createElement('dialog');
   modal.className = 'crop-modal';
 
@@ -2623,9 +2627,10 @@ function showScreenshotCropUI({ imageDataUrl, metaUrl, metaTitle }, onConfirm) {
       <canvas class="crop-canvas"></canvas>
     </div>
   `;
-  document.body.appendChild(modal);
-  if (typeof modal.showModal === 'function') modal.showModal();
-  else modal.setAttribute('open', '');
+  // On screen; presentDialog keeps the node in the document for its exit
+  // transition on every close path — the buttons and onerror through closeCrop,
+  // Esc through the dialog's own `close` event.
+  const { close: closeCrop } = presentDialog(modal);
 
   const canvas   = modal.querySelector('.crop-canvas');
   const body     = modal.querySelector('.crop-body');
@@ -2633,14 +2638,9 @@ function showScreenshotCropUI({ imageDataUrl, metaUrl, metaTitle }, onConfirm) {
   const fullBtn  = modal.querySelector('.crop-use-full');
   const cancelBtn = modal.querySelector('.crop-cancel');
 
-  // Escape hatches wired BEFORE the image loads — cancel, the native dialog
-  // 'close' event, and onerror below. These used to live inside img.onload, so
-  // a failed/slow image load left a modal with no operable button at all.
-  function closeCrop() {
-    try { modal.close?.(); } catch (_) {} // close 事件统一收尾；remove 兜底 jsdom
-    modal.remove();
-  }
-  modal.addEventListener('close', () => modal.remove());
+  // Escape hatches wired BEFORE the image loads — cancel and onerror below.
+  // These used to live inside img.onload, so a failed/slow image load left a
+  // modal with no operable button at all.
   cancelBtn.addEventListener('click', closeCrop);
 
   const img = new Image();
@@ -3923,7 +3923,6 @@ function applyFontFamily(key) {
 // ═══════════════════════════════════════════════════════════════════════════════
 function showImageLightbox(src, alt) {
   // <dialog>（top-layer）：Esc/焦点陷阱/置顶免费获得，替代手写 keydown 监听。
-  // jsdom 无 showModal → open 属性兜底（CSS 里有 :not([open]) 守卫）。
   const dlg = document.createElement('dialog');
   dlg.className = 'lightbox-overlay';
   const img = document.createElement('img');
@@ -3933,18 +3932,16 @@ function showImageLightbox(src, alt) {
   const closeBtn = document.createElement('button');
   closeBtn.className = 'lightbox-close';
   closeBtn.innerHTML = ICONS.close;
-  const dismiss = () => { try { dlg.close?.(); } catch (_) {} dlg.remove(); };
-  closeBtn.addEventListener('click', dismiss);
   dlg.appendChild(img);
   dlg.appendChild(closeBtn);
   // Cursor-anchored pan/zoom (2026-10-17 motion pass, CDS physics). A drag
   // that ends over the backdrop fires a trailing click on the dialog — the
   // zoom handle remembers it so it can't dismiss the viewer mid-pan.
   const zoom = attachLightboxZoom(img, dlg);
+  // On screen; presentDialog keeps the node in the document for its exit
+  // transition on every close path — the button and the backdrop through
+  // dismiss, Esc through the dialog's own `close` event.
+  const { close: dismiss } = presentDialog(dlg);
+  closeBtn.addEventListener('click', dismiss);
   dlg.addEventListener('click', (e) => { if (e.target === dlg && !zoom.consumeDraggedClick()) dismiss(); });
-  dlg.addEventListener('cancel', (e) => { e.preventDefault(); dlg.close(); });
-  dlg.addEventListener('close', () => dlg.remove());
-  document.body.appendChild(dlg);
-  if (typeof dlg.showModal === 'function') dlg.showModal();
-  else dlg.setAttribute('open', '');
 }

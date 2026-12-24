@@ -490,3 +490,83 @@ test('source pin: stream-addressing sites use the stream\'s tabId, never bare cu
   assert.doesNotMatch(src, /type: 'STREAM_ABORT', tabId: currentTabId/,
     'the bare-currentTabId abort shape must never come back');
 });
+
+test('回归：发送键的 <svg> 只在状态切换时重建——DONE 之后的两次冗余收尾都不换新图标', async () => {
+  // The new <svg> carries a one-shot enter (sidepanel.css `.sendbtn > svg`).
+  // A finished turn is torn down twice: the port's onDisconnect, then onSend's
+  // finally (when the CHAT sendMessage resolves — the end of the turn in the
+  // real worker); a stream that ended in an error adds the stream's own
+  // cleanup. A re-written icon would replay the enter on each of those.
+  //
+  // This file's CHAT mock resolves at once, which runs onSend's finally within
+  // a few ms of the send — hold it, as the worker does, until the turn is over.
+  const base = sendMessageHandler;
+  let releaseChat = null;
+  sendMessageHandler = async (msg) => {
+    const res = await base(msg);
+    if (msg.type === 'CHAT') await new Promise((r) => { releaseChat = r; });
+    return res;
+  };
+  try {
+    inputEl.value = 'icon identity';
+    sendBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    assert.ok(sendBtn.classList.contains('is-stopping'), 'streaming: the button is Stop');
+    const stopSvg = sendBtn.querySelector('svg');
+    assert.ok(stopSvg, 'the stop icon is an <svg>');
+    lastChatPort.emit({ type: 'CHUNK', delta: 'hi' });
+    lastChatPort.emit({ type: 'DONE', full: 'hi' });
+    await new Promise((r) => setTimeout(r, 80));
+    assert.ok(!sendBtn.classList.contains('is-stopping'), 'done: the button is Send again');
+    const sendSvg = sendBtn.querySelector('svg');
+    assert.notEqual(sendSvg, stopSvg, 'the swap really replaced the node');
+
+    releaseChat(); // onSend's finally: the CHAT round trip is over
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(sendBtn.querySelector('svg'), sendSvg, 'onSend\'s own teardown must not rebuild the icon');
+    lastChatPort.disconnect(); // the worker closes the port after DONE
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(sendBtn.querySelector('svg'), sendSvg, 'nor must the port\'s onDisconnect');
+    assert.ok(!sendBtn.classList.contains('is-stopping'), 'and the catch-all teardown still ran');
+  } finally {
+    releaseChat?.();
+    sendMessageHandler = base;
+  }
+});
+
+test('回归：灯箱的两条关闭路（关闭按钮、对话框自己的 close 事件）都等退场放完才移除节点', async () => {
+  // An exit transition only plays while the node is still in the document, so a
+  // close must not take the node out until the exit has played. Stub one running
+  // transition, as Chrome reports it right after the dialog closes.
+  const stubExit = (el) => {
+    let finish;
+    el.getAnimations = ({ subtree } = {}) => (subtree ? [{ transitionProperty: 'opacity', finished: new Promise((r) => { finish = r; }) }] : []);
+    return () => finish();
+  };
+  const img = document.createElement('img');
+  img.src = 'data:image/png;base64,fake';
+  messagesEl.appendChild(img);
+  try {
+    img.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    let dlg = document.querySelector('dialog.lightbox-overlay');
+    assert.ok(dlg, 'a click on an image inside the replies opens the lightbox');
+    let finish = stubExit(dlg);
+    dlg.querySelector('.lightbox-close').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    assert.ok(dlg.isConnected, 'the close button: still in the document while the exit plays');
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(dlg.isConnected, false, 'gone once the exit has played');
+
+    img.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+    dlg = document.querySelector('dialog.lightbox-overlay');
+    assert.ok(dlg, 'the lightbox opens again');
+    finish = stubExit(dlg);
+    dlg.dispatchEvent(new dom.window.Event('close')); // Esc: cancel → close() → `close`
+    assert.ok(dlg.isConnected, 'the close event: still in the document while the exit plays');
+    finish();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(dlg.isConnected, false, 'gone once the exit has played');
+  } finally {
+    img.remove();
+  }
+});

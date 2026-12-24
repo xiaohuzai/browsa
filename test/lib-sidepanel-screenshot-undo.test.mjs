@@ -115,7 +115,7 @@ const attachBtn = document.getElementById('attach');
 const screenshotRadio = document.querySelector('input[name="ctx"][value="screenshot"]');
 const messagesEl = document.getElementById('messages');
 
-async function attachScreenshotAndConfirmFull() {
+async function openCropModal() {
   screenshotRadio.checked = true;
   screenshotRadio.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
   attachBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
@@ -123,8 +123,12 @@ async function attachScreenshotAndConfirmFull() {
 
   const modal = document.querySelector('.crop-modal');
   assert.ok(modal, 'crop modal must appear after a screenshot ATTACH_PAGE response');
-  const fullBtn = modal.querySelector('.crop-use-full');
-  fullBtn.dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  return modal;
+}
+
+async function attachScreenshotAndConfirmFull() {
+  const modal = await openCropModal();
+  modal.querySelector('.crop-use-full').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
   await new Promise((r) => setTimeout(r, 30));
 }
 
@@ -182,4 +186,35 @@ test('a FAILED ATTACH_SCREENSHOT_CONFIRM shows an error instead of a phantom "�
   } finally {
     screenshotConfirmOk = true;
   }
+});
+
+// ─── 裁剪模态的退场（2026-12-24）───────────────────────────────────────────────
+// 退场过渡只在节点还在文档里时才播（display / overlay 到过渡结束才翻转）。
+// 这两条原先钉的是 sidepanel.js 里的逐字字符串，现在驱动真实的调用点。
+
+/** 桩一次正在跑的退场过渡（Chrome 在对话框关闭后给出）；返回让它放完的函数。 */
+function stubExit(el) {
+  let finish;
+  el.getAnimations = ({ subtree } = {}) => (subtree ? [{ transitionProperty: 'opacity', finished: new Promise((r) => { finish = r; }) }] : []);
+  return () => finish();
+}
+
+test('裁剪模态点「取消」：节点等退场过渡放完才移除', async () => {
+  const modal = await openCropModal();
+  const finish = stubExit(modal);
+  modal.querySelector('.crop-cancel').dispatchEvent(new dom.window.Event('click', { bubbles: true }));
+  assert.ok(modal.isConnected, 'still in the document while its exit plays');
+  finish();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(modal.isConnected, false, 'gone once the exit has played');
+});
+
+test('裁剪模态自己的 close 事件（Esc 在浏览器里走的那条）：同样等退场放完才移除', async () => {
+  const modal = await openCropModal();
+  const finish = stubExit(modal);
+  modal.dispatchEvent(new dom.window.Event('close'));
+  assert.ok(modal.isConnected, 'still in the document while its exit plays');
+  finish();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(modal.isConnected, false, 'gone once the exit has played');
 });

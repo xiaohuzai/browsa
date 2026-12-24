@@ -1120,6 +1120,34 @@ dialog.panel-modal > .ctx-inspector-modal {
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+/* Open/close (2026-12-23). One shared top-layer element, so the native
+   show/hide is the whole toggle: entry from @starting-style, exit as the
+   transition back to the closed state, with display + overlay in the list so
+   the node stays in the top layer until the exit has played. Guarded like the
+   <dialog>s (覆盖层 <dialog> 化, end of this file): Chrome 117+, and the
+   Chrome 116 floor keeps the instant popover it has. The list comes from its
+   trigger — reply-toc.js stamps the side it opens on. */
+@supports (overlay: auto) and (transition-behavior: allow-discrete) {
+  .reply-toc[popover] {
+    --toc-from: 4px;
+    opacity: 0;
+    transform: translateY(var(--toc-from)) scale(0.98);
+    transition:
+      opacity var(--dur-snap) var(--ease-swift),
+      transform var(--dur-snap) var(--ease-swift),
+      display var(--dur-snap) allow-discrete,
+      overlay var(--dur-snap) allow-discrete;
+  }
+  .reply-toc[popover][data-side="top"] { --toc-from: -4px; }
+  .reply-toc[popover]:popover-open {
+    opacity: 1;
+    transform: none;
+    transition-duration: var(--dur-base);
+  }
+  @starting-style {
+    .reply-toc[popover]:popover-open { opacity: 0; transform: translateY(var(--toc-from)) scale(0.98); }
+  }
+}
 .reply-toc-list { list-style: none; margin: 0; padding: 0; }
 .reply-toc-item {
   display: block;
@@ -1857,6 +1885,16 @@ html { interpolate-size: allow-keywords; }
   animation: stop-pulse 1.2s ease-in-out infinite;
 }
 @keyframes stop-pulse { 0%,100% { opacity:0.8; } 50% { opacity:1; } }
+/* Icon swap-in (2026-12-23): setStreamingUI() replaces the <svg> when the
+   button turns into Stop and back, so each swap is a fresh box — a one-shot
+   enter is all a single slot needs (transitions.dev's icon swap cross-fades
+   two stacked icons; this is its entering half). It only replays on a real
+   swap: the icon is not re-written while the state is unchanged, though the
+   teardown paths call setStreamingUI(false) more than once. */
+.sendbtn > svg { animation: icon-swap-in var(--dur-snap) var(--ease-swift); }
+@keyframes icon-swap-in {
+  from { opacity: 0; transform: scale(0.6); filter: blur(1px); }
+}
 
 /* Footer row */
 .composer-footer {
@@ -2366,8 +2404,30 @@ code.language-patch .hljs-addition { color: #7ee787; }
 }
 .sessions-drawer[hidden] { display: none !important; }
 @keyframes slideInRight {
-  from { transform: translateX(100%); opacity: 0; }
-  to   { transform: translateX(0);    opacity: 1; }
+  from { translate: 100% 0; opacity: 0; }
+  to   { translate: 0 0;    opacity: 1; }
+}
+/* The way out (2026-12-23). The slide-in above stays a keyframe: it is the
+   entry on every Chrome, outside the guard. The exit is a transition to the
+   closed state, and `hidden` still lands synchronously (closeSessionsDrawer
+   keeps its contract): with `display` in the transition list the box stays
+   painted until the transition ends. That needs allow-discrete, which must
+   not sit in an unguarded shorthand (engines without it drop the whole
+   declaration), so the block is behind @supports — the Chrome 116 floor
+   keeps the instant hide it has always had. Same for the transcript drawer
+   and the scrim below. Entry and exit both animate `translate` (the keyframe
+   was `transform` until today): an animation wins over a transition, so a
+   reopen takes the keyframe's curve alone instead of stacking both. */
+@supports (transition-behavior: allow-discrete) {
+  .sessions-drawer,
+  .transcript-drawer {
+    transition:
+      translate var(--dur-base) var(--ease-swift),
+      opacity var(--dur-base) var(--ease-swift),
+      display var(--dur-base) allow-discrete;
+  }
+  .sessions-drawer[hidden],
+  .transcript-drawer[hidden] { translate: 100% 0; opacity: 0; }
 }
 .sessions-drawer-header {
   display: flex;
@@ -2663,6 +2723,20 @@ dialog.panel-modal > .prompt-inspector-modal {
   background: rgba(0,0,0,0.25);
 }
 .sessions-backdrop.active { display: block; }
+/* The scrim fades with the drawer (same guard and reason as the drawer's
+   exit). Off, it leaves the hit test at once — a closing scrim must not take
+   the click that dismissed it. */
+@supports (transition-behavior: allow-discrete) {
+  .sessions-backdrop {
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--dur-base) var(--ease-swift),
+      display var(--dur-base) allow-discrete;
+  }
+  .sessions-backdrop.active { opacity: 1; pointer-events: auto; }
+  @starting-style { .sessions-backdrop.active { opacity: 0; } }
+}
 
 /* ─── Video timeline drawer（视频时间线：播放跟随的图文时间线）────────────── */
 /* Deliberately no backdrop: unlike the sessions drawer this one is meant to
@@ -3593,6 +3667,50 @@ dialog.lightbox-overlay {
 dialog.crop-modal:not([open]),
 dialog.lightbox-overlay:not([open]) {
   display: none;
+}
+/* Open/close (2026-12-23 — transitions.dev's dialog recipe on the panel's own
+   tokens; the 2026-10-17 motion pass left the modals out). The <dialog> is
+   the scrim, so it fades; the panel modal's card scales up from 0.96. Entry
+   is @starting-style, the exit is the transition back to the closed state,
+   and display + overlay have to be in the list or the top layer drops the
+   node the moment it closes. That needs Chrome 117, and allow-discrete must
+   not sit in an unguarded shorthand (engines without it drop the whole
+   declaration), so all of it is behind @supports: the Chrome 116 floor keeps
+   the instant toggle. An exit only plays while the node is still in the
+   document — presentDialog() (ui-utils.js) is what keeps it there until the
+   exit has played. A closed dialog leaves the hit test at once: it must not
+   take the click that follows. Nothing scales but the panel modal's card — the
+   lightbox image keeps its own zoom transform (lightbox-zoom.js), and the crop
+   modal is a full-screen tool whose canvas is measured for dragging. */
+@supports (overlay: auto) and (transition-behavior: allow-discrete) {
+  dialog.panel-modal,
+  dialog.crop-modal,
+  dialog.lightbox-overlay {
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity var(--dur-snap) var(--ease-swift),
+      display var(--dur-snap) allow-discrete,
+      overlay var(--dur-snap) allow-discrete;
+  }
+  dialog.panel-modal[open],
+  dialog.crop-modal[open],
+  dialog.lightbox-overlay[open] {
+    opacity: 1;
+    pointer-events: auto;
+    transition-duration: var(--dur-base);
+  }
+  dialog.panel-modal > * {
+    transform: scale(0.96);
+    transition: transform var(--dur-snap) var(--ease-swift);
+  }
+  dialog.panel-modal[open] > * { transform: none; transition-duration: var(--dur-base); }
+  @starting-style {
+    dialog.panel-modal[open],
+    dialog.crop-modal[open],
+    dialog.lightbox-overlay[open] { opacity: 0; }
+    dialog.panel-modal[open] > * { transform: scale(0.96); }
+  }
 }
 
 /* ─── 化学结构 / 生物大分子渲染（render.js renderSmiles/renderPdb） ─────────── */
