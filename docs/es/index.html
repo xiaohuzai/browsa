@@ -340,7 +340,7 @@
           <ul>
             <li>Cascada automática: cuerpo Readability → árbol DOM → texto completo</li>
             <li>📷 Modo captura de pantalla, para modelos multimodales</li>
-            <li>PDF analizado localmente: tablas / encabezados / diseño reconstruidos</li>
+            <li>Análisis local de tablas, encabezados y diseño de PDF, incluidos escaneos CCITT y JPEG 2000. Corrige algunos errores de orden de columnas, espacios, palabras partidas, superíndices, subíndices y filas. Avisos de texto truncado, páginas sin identificar y tablas dudosas. Un segundo análisis local comprueba las páginas con texto chino muy dañado. Alinea los títulos y números de página de algunos índices y separa las tablas con títulos o unidades incompatibles. Comprueba etiquetas en chino, valores y unidades. Si falla la validación, conserva el texto legible y añade extractos aparte. Las preguntas esperan a que termine el resumen del PDF. Se conservan el orden y los pies de imagen. Los archivos grandes recuperados pueden resumirse automáticamente incluso tras la compresión</li>
             <li>Las páginas de archivos de GitHub obtienen el código fuente directamente</li>
           </ul>
         </div>
@@ -402,7 +402,7 @@
           <ul>
             <li>Las claves de API se guardan localmente y solo se usan para autenticarte con tu proveedor configurado</li>
             <li>Enmascarado en local antes de enviar: tokens / contraseñas / firmas de las URL</li>
-            <li>Los PDF se analizan en el dispositivo — el contenido nunca sale de tu equipo</li>
+            <li>Los PDF se procesan localmente. El texto y las imágenes extraídos pueden enviarse al modelo elegido.</li>
             <li>Documentos Office convertidos a Markdown en el dispositivo</li>
             <li>El contenido va solo al backend que configures; únicamente al pulsar «Importar catálogo de modelos» se descarga la lista pública de modelos de models.dev — sin ningún contenido de conversación</li>
           </ul>

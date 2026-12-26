@@ -1686,6 +1686,22 @@
     "message": ", $1 figure$2",
     "description": "Attach chip label fragment ($2 = en plural s)"
   },
+  "chipPdfPartial": {
+    "message": ", text truncated (last page marker $1)",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfUnmapped": {
+    "message": ", incomplete page mapping",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTableWarning": {
+    "message": ", verify uncertain tables against the original",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTruncated": {
+    "message": ", text truncated",
+    "description": "PDF attachment quality warning"
+  },
   "chipPdfEncoding": {
     "message": ", text may have encoding issues",
     "description": "Attach chip label fragment"

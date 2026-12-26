@@ -67,22 +67,51 @@ test('a reply is matched BY id: an out-of-order reply resolves its own caller', 
   assert.equal((await p2).which, 'two');
 });
 
-test('timeout resolves null and a later reply for that id is dropped, not re-queued', async () => {
+test('last timeout retires the worker; stale messages and errors cannot affect its replacement', async t => {
   const instances = installFakeWorker();
   const rpc = await freshRpc({ timeoutMs: 20 });
-  rpc.ensure();
-  const wk = instances[0];
-  wk.postMessage = (data) => { wk.posted.push({ data }); };
-  const p = rpc.call({ n: 1 });
-  assert.equal(await p, null, 'timed-out request resolves null (caller fail-opens)');
-  // The late reply arrives after the timeout — the next queued request must NOT receive it.
-  const p2 = rpc.call({ n: 2 });
-  for (const fn of wk._listeners.message) fn({ data: { requestId: 1, ok: true, stale: true } });
-  wk.postMessage = null; // restore nothing; reply for id 2 manually
-  for (const fn of wk._listeners.message) fn({ data: { requestId: 2, ok: true, fresh: true } });
-  const r2 = await p2;
-  assert.equal(r2.fresh, true, 'next request still gets its own reply');
-  assert.equal(r2.stale, undefined);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const old = rpc.ensure();
+  old.postMessage = () => {};
+  const controller = new AbortController();
+  const first = rpc.call({ n: 1 }, { signal: controller.signal });
+  t.mock.timers.tick(20);
+  assert.equal(await first, null);
+  assert.equal(old.terminated, true);
+  const next = rpc.ensure();
+  assert.equal(instances.length, 2);
+  next.postMessage = () => {};
+  const pending = rpc.call({ n: 2 });
+  controller.abort();
+  old._listeners.message[0]({data:{requestId:1, stale:true}});
+  old._listeners.message[0]({data:{stale:true}});
+  old._listeners.error[0](new Error('late worker error'));
+  assert.equal(rpc.ensure(), next);
+  next._listeners.message[0]({data:{requestId:2, fresh:true}});
+  assert.deepEqual(await pending,{fresh:true});
+});
+
+test('timeout leaves other requests alive and the last timeout rebuilds a stalled shared worker',async t=>{
+  installFakeWorker();
+  const rpc=await freshRpc({timeoutMs:20});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const wk=rpc.ensure();
+  wk.postMessage=()=>{};
+  const first=rpc.call({n:1});
+  t.mock.timers.tick(10);
+  const second=rpc.call({n:2});
+  const third=rpc.call({n:3});
+  t.mock.timers.tick(10);
+  assert.equal(await first,null);
+  assert.ok(!wk.terminated && !rpc.isIdle());
+  wk._listeners.message[0]({data:{requestId:1,stale:true}});
+  wk._listeners.message[0]({data:{requestId:2,fresh:true}});
+  assert.deepEqual(await second,{fresh:true});
+  t.mock.timers.tick(10);
+  assert.equal(await third,null);
+  assert.equal(wk.terminated,true);
+  assert.ok(rpc.isIdle());
+  assert.equal((await rpc.call({n:4})).echoed,true);
 });
 
 test('worker construction failure is sticky: null forever after, per instance', async () => {
@@ -177,4 +206,28 @@ test('isIdle/reset back the office idle-release policy', async () => {
   rpc.reset();
   assert.equal(wk.terminated, true, 'reset terminates the worker');
   assert.notEqual(rpc.ensure(), instances[0], 'next ensure builds a fresh worker');
+});
+
+test('one abort detaches its request without terminating a shared active worker', async()=>{
+  const instances=installFakeWorker();
+  const rpc=await freshRpc({timeoutMs:5000});
+  const w=rpc.ensure();
+  w.postMessage=()=>{};
+  const c=new AbortController();
+  const first=rpc.call({n:1},{signal:c.signal});
+  const second=rpc.call({n:2});
+  c.abort();
+  assert.ok(!w.terminated);
+  w._listeners.message[0]({data:{requestId:1,stale:true}});
+  w._listeners.message[0]({data:{requestId:2,ok:true}});
+  await assert.rejects(first,{name:'AbortError'});
+  assert.deepEqual(await second,{ok:true});
+  assert.ok(rpc.isIdle());
+  const lone=new AbortController();
+  const third=rpc.call({n:3},{signal:lone.signal});
+  lone.abort();
+  await assert.rejects(third,{name:'AbortError'});
+  assert.ok(w.terminated);
+  assert.equal((await rpc.call({n:4})).ok,true);
+  assert.equal(instances.length,2);
 });

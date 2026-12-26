@@ -1686,6 +1686,22 @@
     "message": ", $1 figura$2",
     "description": "Attach chip label fragment ($2 = en plural s)"
   },
+  "chipPdfPartial": {
+    "message": ", texto truncado (última página marcada $1)",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfUnmapped": {
+    "message": ", faltan marcas de página",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTableWarning": {
+    "message": ", comprueba algunas tablas en el original",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTruncated": {
+    "message": ", texto truncado",
+    "description": "PDF attachment quality warning"
+  },
   "chipPdfEncoding": {
     "message": ", el texto puede tener problemas de codificación",
     "description": "Attach chip label fragment"

@@ -1,4 +1,4 @@
-# lib/sidepanel/AGENTS.md — 面板层：渲染管线与 37 个 UI 模块
+# lib/sidepanel/AGENTS.md — 面板层：渲染管线与 42 个 UI 模块
 
 > 2026-11-05 复审：叙事见 wiki Architecture。
 

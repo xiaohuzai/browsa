@@ -340,7 +340,7 @@
           <ul>
             <li>Auto cascade: Readability body → DOM tree → full text</li>
             <li>📷 Screenshot mode, for multimodal models</li>
-            <li>PDF parsed locally: tables / headings / layout rebuilt</li>
+            <li>Local PDF parsing with CCITT and JPEG 2000 scans, column and word-break repairs, page references for split sentences and tables, and a section index. The attachment label flags truncation, missing page markers and uncertain tables. A second local pass checks pages with severely garbled Chinese text. Aligns supported contents entries with their page numbers and keeps tables with conflicting captions or units separate. Checks Chinese labels, values and units together. If validation fails, keeps readable text and adds separate excerpts. Questions wait for active PDF summaries, which retain image order and captions. Large recovered files can still trigger automatic summaries after compaction</li>
             <li>GitHub file pages pull raw source directly</li>
           </ul>
         </div>
@@ -402,7 +402,7 @@
           <ul>
             <li>API keys are stored locally and used to authenticate with your configured provider</li>
             <li>Locally masked before sending: URL tokens / passwords / signatures</li>
-            <li>PDFs parsed on-device — content never leaves the machine</li>
+            <li>PDFs are parsed locally. Extracted text and images may be sent to your chosen model.</li>
             <li>Office documents convert to Markdown on-device</li>
             <li>Content goes only to the backend you configure; only when you click "Import model catalog" does browsa download the public model list from models.dev — no conversation content is included</li>
           </ul>

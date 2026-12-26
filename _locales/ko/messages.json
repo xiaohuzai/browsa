@@ -1686,6 +1686,22 @@
     "message": ", 그림 $1개",
     "description": "Attach chip label fragment ($2 = en plural s)"
   },
+  "chipPdfPartial": {
+    "message": ", 본문 잘림 (마지막 페이지 표시 $1)",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfUnmapped": {
+    "message": ", 일부 페이지 번호 누락",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTableWarning": {
+    "message": ", 일부 표는 원본 확인 필요",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTruncated": {
+    "message": ", 본문 잘림",
+    "description": "PDF attachment quality warning"
+  },
   "chipPdfEncoding": {
     "message": ", 텍스트에 인코딩 문제가 있을 수 있음",
     "description": "Attach chip label fragment"

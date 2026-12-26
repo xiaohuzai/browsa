@@ -340,7 +340,7 @@
           <ul>
             <li>Cascata automática: corpo via Readability → árvore DOM → texto completo</li>
             <li>📷 Modo captura de tela, para modelos multimodais</li>
-            <li>PDF processado localmente: tabelas / títulos / layout reconstruídos</li>
+            <li>Análise local de tabelas, títulos e layout de PDFs, incluindo digitalizações CCITT e JPEG 2000. Corrige alguns erros na ordem das colunas, nos espaços, nas palavras divididas, nos expoentes, nos índices e nas linhas de tabelas. Avisos de texto truncado, páginas sem identificação e tabelas incertas. Uma segunda análise local verifica as páginas com texto chinês muito corrompido. Alinha títulos e páginas em alguns sumários e separa tabelas com títulos ou unidades incompatíveis. Confere rótulos em chinês, valores e unidades. Se a validação falhar, mantém o texto legível e separa os trechos recuperados. As perguntas aguardam a conclusão do resumo do PDF. A ordem e as legendas das imagens são mantidas. Arquivos grandes recuperados podem gerar resumos automáticos mesmo após a compactação</li>
             <li>Páginas de arquivo do GitHub puxam o código-fonte direto</li>
           </ul>
         </div>
@@ -402,7 +402,7 @@
           <ul>
             <li>Chaves de API armazenadas localmente, usadas para autenticar no provedor configurado</li>
             <li>Mascarado localmente antes do envio: tokens de URL / senhas / assinaturas</li>
-            <li>PDFs processados no dispositivo — o conteúdo nunca sai da máquina</li>
+            <li>Os PDFs são processados localmente. O texto e as imagens extraídos podem ser enviados ao modelo escolhido.</li>
             <li>Documentos Office convertidos para Markdown no dispositivo</li>
             <li>O conteúdo vai apenas para o backend que você configurar; somente ao clicar em "Importar catálogo de modelos" o browsa baixa a lista pública de modelos do models.dev — sem nenhum conteúdo de conversa</li>
           </ul>
