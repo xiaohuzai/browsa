@@ -341,3 +341,33 @@ test('extractPdfContent: a throwing figure renderer yields [] but keeps the text
   assert.match(res.text, /Doc/);
   assert.deepEqual(res.figureImages, [], 'figure failure must not corrupt the text result');
 });
+
+test('external cancellation wins over a late optional pass, even with usable text',async()=>{
+  const {extractPdfContent}=await freshModule();
+  const c=new AbortController();
+  c.abort();
+  await assert.rejects(extractPdfContent('not-base64!',{signal:c.signal}),{name:'AbortError'});
+  const late=new AbortController();
+  await assert.rejects(extractPdfContent(SAMPLE_BASE64,{extractOutline:false,extractFigures:true,
+    signal:late.signal,_extractFigures:()=>new Promise(resolve=>setTimeout(()=>{
+      late.abort();resolve([]);
+    },20))}),{name:'AbortError'});
+});
+
+test('deduplication distinguishes page-local figures from repeated scans',async()=>{
+  const {uniqueFigures}=await freshModule();
+  const figure={page:1,caption:'Figure 1',url:'jpeg'};
+  const scan={page:3,caption:null,url:'scan',scanKey:'same raster'};
+  const output=uniqueFigures([figure,figure,{...figure,page:2},scan,{...scan,page:4,url:'changed JPEG'}]);
+  assert.deepEqual(output.map(f=>f.page),[1,2,3]);
+  assert.ok(!('scanKey' in output[2]));
+});
+
+test('same-size crops use their actual device-space origins for identity', async()=>{
+  const {rasterIdentity}=await freshModule();
+  const canvas={getContext:()=>({getImageData:(x,y,w,h)=>({data:new Uint8ClampedArray([x,y,w,h])})})};
+  const key=(x0,y0)=>rasterIdentity(canvas,{x0,y0,w:45,h:32});
+  assert.notEqual(await key(10,20),await key(10,90));
+  assert.notEqual(await key(10,20),await key(20,20));
+  assert.equal(await key(10,20),await key(10,20));
+});

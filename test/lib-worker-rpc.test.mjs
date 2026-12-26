@@ -178,3 +178,27 @@ test('isIdle/reset back the office idle-release policy', async () => {
   assert.equal(wk.terminated, true, 'reset terminates the worker');
   assert.notEqual(rpc.ensure(), instances[0], 'next ensure builds a fresh worker');
 });
+
+test('one abort detaches its request without terminating a shared active worker', async()=>{
+  const instances=installFakeWorker();
+  const rpc=await freshRpc({timeoutMs:5000});
+  const w=rpc.ensure();
+  w.postMessage=()=>{};
+  const c=new AbortController();
+  const first=rpc.call({n:1},{signal:c.signal});
+  const second=rpc.call({n:2});
+  c.abort();
+  assert.ok(!w.terminated);
+  w._listeners.message[0]({data:{requestId:1,stale:true}});
+  w._listeners.message[0]({data:{requestId:2,ok:true}});
+  await assert.rejects(first,{name:'AbortError'});
+  assert.deepEqual(await second,{ok:true});
+  assert.ok(rpc.isIdle());
+  const lone=new AbortController();
+  const third=rpc.call({n:3},{signal:lone.signal});
+  lone.abort();
+  await assert.rejects(third,{name:'AbortError'});
+  assert.ok(w.terminated);
+  assert.equal((await rpc.call({n:4})).ok,true);
+  assert.equal(instances.length,2);
+});

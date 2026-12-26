@@ -51,3 +51,12 @@ test('selectTablePages: figure entries without a page number do not cover anythi
   const out = selectTablePages([4], [{ url: 'data:x' }], 10);
   assert.deepEqual(out, [4]);
 });
+
+test('only a confirmed decorative fallback yields to an earlier missing table page', () => {
+  const images = Array.from({length:29},(_,i)=>({page:10+i}));
+  images[20].decorative = true;
+  assert.deepEqual(selectTablePages([1,4,30,40],images,68),[1,4]);
+  assert.deepEqual(selectTablePages([1,40],images,68),[1]);
+  images[20].caption='Figure 1';
+  assert.deepEqual(selectTablePages([1,4],images,68),[1]);
+});

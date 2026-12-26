@@ -1686,6 +1686,22 @@
     "message": ", иллюстраций: $1",
     "description": "Attach chip label fragment ($2 = en plural s)"
   },
+  "chipPdfPartial": {
+    "message": ", текст обрезан (последняя метка страницы $1)",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfUnmapped": {
+    "message": ", неполная нумерация страниц",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTableWarning": {
+    "message": ", сверьте некоторые таблицы с оригиналом",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTruncated": {
+    "message": ", текст обрезан",
+    "description": "PDF attachment quality warning"
+  },
   "chipPdfEncoding": {
     "message": ", возможны проблемы с кодировкой текста",
     "description": "Attach chip label fragment"

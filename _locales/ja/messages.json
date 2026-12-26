@@ -1686,6 +1686,22 @@
     "message": "、$1 個の図",
     "description": "Attach chip label fragment ($2 = en plural s)"
   },
+  "chipPdfPartial": {
+    "message": "、本文を省略（最終ページ印 $1）",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfUnmapped": {
+    "message": "、ページ対応が不完全です",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTableWarning": {
+    "message": "、一部の表は原本を確認してください",
+    "description": "PDF attachment quality warning"
+  },
+  "chipPdfTruncated": {
+    "message": "、本文を省略",
+    "description": "PDF attachment quality warning"
+  },
   "chipPdfEncoding": {
     "message": "、テキストにエンコーディングの問題がある可能性",
     "description": "Attach chip label fragment"
