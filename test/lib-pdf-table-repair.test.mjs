@@ -116,3 +116,17 @@ test('a repeated categorical value is a record, with or without extra groups', (
     assert.equal(repairSplitHeaders(input),input);
   }
 });
+
+test('a repaired header does not suppress a different ruled table on the same page',async()=>{
+  const {layoutPlan,repairPages}=await import('../lib/sidepanel/pdf-prose.js');
+  const above=centered.map(t=>({...t,transform:[8,0,0,8,t.transform[4],t.transform[5]+200]}));
+  const text=broken.replace('[Page 3]', '[Page 3]\n'+split+'\n\nText between tables.');
+  const selected=layoutPlan(text,{pagesWithTables:[3]},5000,3);
+  const doc={numPages:3,getPage:async()=>({
+    view:[0,0,400,500],getTextContent:async()=>({items:[...above,...items]}),getOperatorList:async()=>ops,cleanup(){}
+  })};
+  const progress={};
+  const output=await repairPages(text,selected,doc,OPS,new AbortController().signal,progress);
+  assert.equal(progress.stats.failed,0);
+  assert.equal(output,fix(broken).replace('[Page 3]','[Page 3]\n'+repairSplitHeaders(split,above)+'\n\nText between tables.'));
+});

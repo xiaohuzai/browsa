@@ -205,3 +205,42 @@ test('distinct partial pages share one explanation and retain separate warnings'
   assert.equal(output.match(/A -7%/g)?.length,2);
   assert.doesNotMatch(output,/A 7%/);
 });
+
+test('whole-page recovery cannot erase a readable warning, heading or condition',async()=>{
+  const prose='本设备在正常使用过程中应保持良好通风状态';
+  const candidate=prose+'\n电压 12 V';
+  for(const warning of ['严禁带电操作','Disconnect power before servicing.','## 操作限制','仅限室内使用','Do not start','不可']) {
+    for(const gap of ['\n',' ']) {
+      const source=warning+gap+'�'.repeat(20)+'\n电压 12 V';
+      const {output,stats}=await recoverRegion(source,candidate);
+      assert.ok(output.includes(source),warning);
+      assert.equal(stats.recovered||0,0);
+      assert.ok(output.includes(prose));
+      assert.ok(output.endsWith('[Page 2]\n\nKeep this page'));
+    }
+  }
+});
+
+test('count repeated warnings and tolerate line wraps and formatting when nothing is lost',async()=>{
+  const prose='本设备在正常使用过程中应保持良好通风状态';
+  const warning='断开电源后操作';
+  const source=warning+'\n'+'�'.repeat(20)+'\n'+warning;
+  const r=await recoverRegion(source,warning+'\n'+prose);
+  assert.ok(r.output.includes(source));
+  const good=await recoverRegion('## '+warning+'\n**Indoor use only**\n'+'�'.repeat(20),
+    '断开 电源后操作\nIndoor use\nonly\n'+prose);
+  assert.equal(good.stats.recovered,1);
+  assert.ok(!good.output.includes('�'));
+});
+
+test('a label inside a longer word is not a replacement for a standalone warning',async()=>{
+  const source='STOP\n'+'�'.repeat(20);
+  const {output}=await recoverRegion(source,'STOPPER\n模块上电后请等待稳定，再打开外部开关。');
+  assert.ok(output.includes(source));
+});
+
+test('when a warning would disappear and no spare budget remains preserve the original pages',async()=>{
+  const source='禁止操作\n'+'�'.repeat(24);
+  const {input,output}=await recoverRegion(source,'设备在使用时请保证通风良好，避免高温环境。',64);
+  assert.equal(output,input);
+});
