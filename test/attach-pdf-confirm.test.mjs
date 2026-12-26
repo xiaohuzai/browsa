@@ -272,7 +272,11 @@ test('ATTACH_PDF_CONFIRM: above-threshold PDF text gets an attachId and is auto-
 
 test('ATTACH_PDF_CONFIRM: figures survive auto-summarize (image_url blocks preserved alongside condensed text)', async () => {
   localArea._set({ summarizeThresholdChars: 100 });
-  globalThis.fetch = async () => ({ ok: true, status: 200, body: sseFor('CONDENSED FIGURED PDF'), text: async () => '' });
+  const sent=[];
+  globalThis.fetch = async (url,opts) => {
+    sent.push(JSON.parse(opts.body).messages.at(-1).content);
+    return { ok:true, status:200, body:sseFor('CONDENSED FIGURED PDF [图2]'), text:async()=>'' };
+  };
 
   const longText = 'p'.repeat(500);
   const res = await handle({
@@ -301,10 +305,46 @@ test('ATTACH_PDF_CONFIRM: figures survive auto-summarize (image_url blocks prese
   assert.ok(Array.isArray(updated.content), 'content must STAY a multimodal array after summarize, not collapse to a string');
   assert.equal(updated.content[0].type, 'text');
   assert.match(updated.content[0].text, /CONDENSED FIGURED PDF/, 'text block holds the condensed text');
+  assert.deepEqual(sent,[longText], 'generated figure index must not be summarized');
+  assert.match(updated.content[0].text,/## Figures[\s\S]*1\. Figure 1: arch\n2\. Figure 2: plot/);
   const imgs = updated.content.filter((b) => b.type === 'image_url');
   assert.equal(imgs.length, 2, 'both figure blocks preserved through the summarize rewrite');
   assert.equal(imgs[0].image_url.url, 'data:image/jpeg;base64,FIG1');
   assert.equal(updated.summarized, true);
 
   localArea._set({ summarizeThresholdChars: undefined });
+});
+
+test('compacted PDF keeps the default summary budget only for large recovered content',async t=>{
+  const real=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=real;localArea._set({summarizeThresholdChars:0,autoSummarizeAttachments:true});});
+  const text='模块说明和字段内容。\n'.repeat(4400);
+  const calls=[];
+  globalThis.fetch=async(url,options)=>{
+    calls.push(JSON.parse(options.body).messages.at(-1).content);
+    return {ok:true,status:200,body:sseFor('SHORT'),text:async()=>''};
+  };
+  async function attach(saved,body=text) {
+    calls.length=0;
+    const result=await handle({type:'ATTACH_PDF_CONFIRM',text:body,recoveryCharsSaved:saved,
+      figureImages:[{page:1,url:'data:image/png;base64,AA=='}]}, {});
+    await flush();
+    const entry=(await localArea.get('history')).history.find(m=>m.attachId===result.attachId);
+    assert.equal(entry.content[1].image_url.url,'data:image/png;base64,AA==');
+    return entry;
+  }
+  localArea._set({summarizeThresholdChars:0,autoSummarizeAttachments:true});
+  assert.ok((await attach(60000)).summarized);
+  assert.ok(calls.length>1);
+  assert.ok(!calls.join('').includes('�'));
+  for (const saved of [0,undefined,-10,Infinity,1]) {
+    assert.ok(!(await attach(saved)).summarized);
+    assert.equal(calls.length,0);
+  }
+  assert.ok(!(await attach(60000,'a'.repeat(60000))).summarized);
+  localArea._set({summarizeThresholdChars:100000});
+  assert.ok(!(await attach(60000)).summarized);
+  localArea._set({summarizeThresholdChars:0,autoSummarizeAttachments:false});
+  assert.ok(!(await attach(60000)).summarized);
+  assert.equal(calls.length,0);
 });

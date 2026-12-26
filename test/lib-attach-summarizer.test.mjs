@@ -294,3 +294,49 @@ test('maybeSummarizeAttachment: no-op when attachId or ctx.text is missing', asy
   await maybeSummarizeAttachment({ attachId: 'id', ctx: { text: '' }, provider: PROVIDER });
   assert.equal(fetchCalled, false);
 });
+
+test('timed out chunk cancels sibling requests before fallback and skips the merge',async t=>{
+  const real=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=real;});
+  let started=0,stopped=0;
+  globalThis.fetch=async(url,{signal})=>{
+    if (++started===1) throw new DOMException('timeout','TimeoutError');
+    return new Promise((_,reject)=>signal.addEventListener('abort',()=>{
+      stopped++;
+      reject(signal.reason);
+    },{once:true}));
+  };
+  const text=Array.from({length:8},(_,i)=>'attachment line '+i).join('\n');
+  await assert.rejects(summarizeLongText({text,mode:'pdf',provider:PROVIDER,chunkSizeChars:40}));
+  assert.ok(started>1);
+  assert.equal(stopped,started-1);
+});
+
+test('one in-flight PDF job per attachId, with no stale locks after completion',async t=>{
+  reset();
+  const real=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=real;});
+  const opts={attachId:'same',ctx:{mode:'pdf',text:'body'},provider:PROVIDER};
+  let calls=0;
+  globalThis.fetch=async()=>{
+    calls++;
+    return {ok:true,status:200,body:sseFor('condensed'),text:async()=>''};
+  };
+  await Promise.all([maybeSummarizeAttachment(opts),maybeSummarizeAttachment(opts)]);
+  assert.equal(calls,1);
+  await maybeSummarizeAttachment(opts);
+  assert.equal(calls,2);
+});
+
+test('PDF recovery guard uses strict byte and character limits, leaving explicit budgets alone',()=>{
+  const pdf={mode:'pdf',recoveryCharsSaved:60000};
+  const boundary='中'.repeat(43690)+'aa';
+  assert.equal(new TextEncoder().encode(boundary).length,128*1024);
+  assert.equal(shouldSummarize(boundary,0,pdf),false);
+  const dense=boundary+'b';
+  assert.equal(shouldSummarize(dense,0,pdf),true);
+  assert.equal(shouldSummarize(dense,0,{...pdf,recoveryCharsSaved:100000-dense.length}),false);
+  assert.equal(shouldSummarize(dense,0,{...pdf,mode:'office'}),false);
+  assert.equal(shouldSummarize(dense,100000,pdf),false);
+  assert.equal(shouldSummarize(dense,30000,pdf),true);
+});
