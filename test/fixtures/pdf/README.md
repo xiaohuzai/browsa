@@ -130,3 +130,28 @@ The optional Chinese Espressif PDFs esp32-c6-wroom-1,
 esp32-s3-wroom-1_wroom-1u and esp32-c61 cover 15 WROOM pages plus one
 C61 page. Check the original block survives beside the partial transcript.
 Use the same revisions as the stage 8 audit, since page numbers vary.
+
+## Chrome 159 pre-merge benchmark
+
+[Per-document results](benchmark-201.csv) cover 173 previous documents and 28 held-out
+documents. The source links can change. Verify SHA-256 before comparing a rerun.
+Third-party PDFs are not bundled. The CSV is a measurement record, not input
+to the synthetic tests above.
+
+The runs used Chrome 159.0.8154.113 on macOS with the unpacked distribution,
+one extraction at a time, figures enabled, a fresh panel per file and up to
+18 files per browser profile. The columns compare main at `3a57dc6`, the
+phase 10 snapshot and the final phase 11 runtime. Each row records the first
+run. `ms` measures extraction including figures, excluding input transport,
+storage and hashing. `peak` is sampled Chrome process-tree RSS in MiB.
+Sampling can double-count shared pages or miss short peaks. Run order and
+caches affect timing.
+
+For each PDFium line in the first 100 pages, normalize Unicode (NFKC), drop
+formatting tags, lowercase, and ignore punctuation and whitespace. Keep
+the central 22 characters when the line has at least 22 characters and 12
+letters. Discard repeated windows within each document. `hits` counts these
+`probes` found in the normalized document body. This measures coverage, not
+semantic correctness, table associations or reading order. The 11 capped
+PDFs are included. The six windows from main missing in both dev versions
+belong to the capped p550 document.
