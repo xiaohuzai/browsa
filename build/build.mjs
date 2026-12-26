@@ -30,6 +30,7 @@ import { existsSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { patchPdfStatic } from './pdf-static.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
@@ -217,6 +218,14 @@ async function bundleAsESM(vendor) {
   const outName = vendor.outName || vendor.name.toLowerCase();
   const outFile = join(VENDOR, `${outName}.bundle.js`);
   await build({
+    plugins: vendor.name === 'pdf' ? [{
+      name: 'static-pdf-render',
+      setup(builder) {
+        builder.onLoad({ filter: /[/\\]pdf\.mjs$/ }, async ({ path }) => ({
+          contents: patchPdfStatic(await fs.readFile(path, 'utf8')), loader: 'js'
+        }));
+      }
+    }] : [],
     entryPoints: [join(vendor.srcDir, vendor.srcEntry)],
     bundle: true,
     format: 'esm',
@@ -234,6 +243,18 @@ async function bundleAsESM(vendor) {
 // can't be bundled, and pdf-inspector-wasm's JS glue (wasm-bindgen --target
 // web output) is already a clean, dependency-free ESM file. Copied as-is.
 const RAW_COPIES = [
+  {
+    srcDir: join(ROOT, 'node_modules/pdfjs-dist'),
+    files: ['LICENSE'],
+    outName: 'LICENSE_PDFJS'
+  },
+  {
+    // PDF.js fetches these on demand from the worker's wasmUrl.
+    srcDir: join(ROOT, 'node_modules/pdfjs-dist/wasm'),
+    files: ['jbig2.wasm', 'openjpeg.wasm', 'qcms_bg.wasm',
+      'LICENSE_JBIG2', 'LICENSE_OPENJPEG', 'LICENSE_QCMS',
+      'LICENSE_PDFJS_JBIG2', 'LICENSE_PDFJS_OPENJPEG', 'LICENSE_PDFJS_QCMS']
+  },
   {
     srcDir:  join(ROOT, 'node_modules/@firecrawl/pdf-inspector-wasm'),
     files:   ['pdf_inspector_wasm_bg.wasm', 'pdf_inspector_wasm.js']
@@ -352,7 +373,7 @@ if(returns){var ret=fromRetWire(rv);return ret}
 }}`);
 }
 
-async function copyRaw({ srcDir, files }) {
+async function copyRaw({ srcDir, files, outName }) {
   for (const file of files) {
     const srcPath = join(srcDir, file);
     if (!existsSync(srcPath)) {
@@ -360,17 +381,17 @@ async function copyRaw({ srcDir, files }) {
       console.log(`  ⚠ skipping ${file} (source not found: ${srcPath})`);
       continue;
     }
-    const outPath = join(VENDOR, file);
+    const outPath = join(VENDOR, outName || file);
     if (file === 'molstar.js' || file === 'RDKit_minimal.js') {
       let src = await fs.readFile(srcPath, 'utf8');
       src = file === 'molstar.js' ? patchMolstar(src) : patchRdkit(src);
       await fs.writeFile(outPath, src);
-      console.log(`  ✓ lib/vendor/${file} (${src.length.toLocaleString()} bytes, CSP-patched)`);
+      console.log(`  ✓ lib/vendor/${outName || file} (${src.length.toLocaleString()} bytes, CSP-patched)`);
       continue;
     }
     await fs.copyFile(srcPath, outPath);
     const size = (await fs.stat(outPath)).size;
-    console.log(`  ✓ lib/vendor/${file} (${size.toLocaleString()} bytes)`);
+    console.log(`  ✓ lib/vendor/${outName || file} (${size.toLocaleString()} bytes)`);
   }
 }
 
@@ -386,4 +407,13 @@ for (const v of VENDORS) {
   if (v.esmBundle) await bundleAsESM(v);
 }
 for (const r of RAW_COPIES) await copyRaw(r);
+// Include the packed Adobe maps and redistribution notice from the pinned PDF.js.
+const maps = join(ROOT, 'node_modules/pdfjs-dist/cmaps');
+if (existsSync(maps) || !ALLOW_MISSING) {
+  const dest = join(VENDOR, 'cmaps');
+  await fs.mkdir(dest, { recursive: true });
+  const names = (await fs.readdir(maps)).filter(f => f.endsWith('.bcmap'));
+  if (!names.length) throw new Error('missing PDF.js CMaps');
+  for (const file of [...names, 'LICENSE']) await fs.copyFile(join(maps,file), join(dest,file));
+}
 console.log('done.');
