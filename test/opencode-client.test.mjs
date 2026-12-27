@@ -461,3 +461,13 @@ test('opencodeStream — images ride as prompt.files; junk entries filtered; omi
     assert.ok(!('files' in body.prompt));
   } finally { ff2.restore(); }
 });
+
+test('a late cancellation after a failed prompt cannot interrupt the next turn', async () => {
+  const ac = new AbortController();
+  const ff = installFetch({ '/prompt': () => jsonResponse({}, 500) });
+  try {
+    await assert.rejects(opencodeStream({ baseUrl: 'http://localhost', sessionId: SES, text: 'test', signal: ac.signal }), /500/);
+    ac.abort('user-cancel');
+    assert.equal(ff.calls.length, 1);
+  } finally { ff.restore(); }
+});

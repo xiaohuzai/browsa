@@ -76,14 +76,13 @@ test('isAborted ends the loop without consuming the rest of the stream', async (
   const reader = readerOf(['line1\n', 'line2\n', 'line3\n'], { close: false });
   const p = (await import('../lib/sse-reader.js')).readSseLines(reader, {
     isAborted: () => aborted,
-    abortPend: new Promise((r) => { setTimeout(() => { aborted = true; r(); }, 5); }),
     onLine: (l) => { lines.push(l); if (l === 'line1') aborted = true; },
   });
   assert.equal(await p, 'aborted');
   assert.deepEqual(lines, ['line1'], 'no further lines after abort');
 });
 
-test('abortPend wins even when the read is pending (never-resolving stream)', async () => {
+test('abortPend wins even when the read is pending (never-resolving stream)', { timeout: 1500 }, async () => {
   let aborted = false;
   const reader = new ReadableStream({ start() { /* stays open */ } }).getReader();
   const res = await (await import('../lib/sse-reader.js')).readSseLines(reader, {
@@ -91,7 +90,16 @@ test('abortPend wins even when the read is pending (never-resolving stream)', as
     abortPend: new Promise((r) => setTimeout(() => { aborted = true; r(); }, 5)),
     onLine: () => {},
   });
+  await reader.cancel();
   assert.equal(res, 'aborted');
+});
+
+test('abort cancels a pending read on a never-resolving stream', async () => {
+  const { readSseEvents } = await import('../lib/sse-reader.js');
+  const ac = new AbortController();
+  const pending = readSseEvents(new ReadableStream(), { signal: ac.signal, onEvent() {} });
+  ac.abort('user-cancel');
+  assert.equal(await pending, 'aborted');
 });
 
 // 2026-11-03 audit-4：payload 提取归叶子模块（原在 llm-client——108 行的传输
@@ -107,7 +115,7 @@ test('sseDataPayload lives in sse-reader; llm-client re-exports the SAME functio
   assert.equal(sse.sseDataPayload(': keep-alive only'), '');
 });
 
-// 2026-11-03 proto-4：五件套编排（aborted 标志 + abortPend + 聚合器组装 +
+// 2026-11-03 proto-4：五件套编排（abort 监听 + reader 取消 + 聚合器组装 +
 // EOF flush + finally cancel）收编单入口——两个 consumer 曾逐字复制且已漂移
 // （opencode 的 cancel 不在 finally，readSseLines 抛错即跳过）。三个必须保留
 // 的现行为在此钉住：① 'aborted' 出口也 flush；② 异常路径不 flush、dispatcher
@@ -211,4 +219,24 @@ test('readSseEvents source pin: flush runs on BOTH exits (after readSseLines, be
   assert.match(fn, /await readSseLines\([\s\S]*?\);\s*\n\s*onLine\.flush\(\);[^\n]*\n\s*return/,
     'flush must follow readSseLines unconditionally (both done and aborted exits)');
   assert.match(fn, /finally\s*\{[\s\S]*?reader\.cancel\(\)/, 'cancel must live in finally');
+});
+
+test('abort during dispatch stops the remaining events in the same chunk and releases the listener', async () => {
+  const { getEventListeners } = await import('node:events');
+  const { readSseEvents } = await import('../lib/sse-reader.js');
+  for (const cancel of [false, true]) {
+    const ac = new AbortController();
+    const events = [];
+    const body = new ReadableStream({ start(c) {
+      c.enqueue(enc.encode('data: 1\n\ndata: 2\n\n'));
+      c.close();
+    } });
+    const result = await readSseEvents(body, {
+      signal: ac.signal,
+      onEvent(n) { events.push(n); if (cancel) ac.abort('user-cancel'); },
+    });
+    assert.equal(result, cancel ? 'aborted' : 'done');
+    assert.deepEqual(events, cancel ? [1] : [1, 2]);
+    assert.equal(getEventListeners(ac.signal, 'abort').length, 0);
+  }
 });
