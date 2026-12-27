@@ -637,3 +637,29 @@ test('loading a saved conversation refreshes the visible Agent ID before the dra
     chrome.storage.session = oldSessionArea;
   }
 });
+
+test('closing a drawer invalidates an in-flight list request', async () => {
+  let reply;
+  deferredSessionsResponse = cb => { reply = cb; };
+  const loading = renderSessionsList();
+  await new Promise(resolve => setImmediate(resolve));
+  closeSessionsDrawer();
+  reply({ ok: true, data: { sessions: serverSessions } });
+  await loading;
+  assert.equal(document.querySelector('#sessions-list').childElementCount, 0);
+});
+
+test('yesterday includes the first half hour of a 25-hour local day', async t => {
+  const previous = process.env.TZ;
+  try {
+    process.env.TZ = 'America/New_York';
+    t.mock.timers.enable({ apis: ['Date'], now: new Date(2026, 10, 2, 12).getTime() });
+    serverSessions = [{ id: 'one', name: 'early', createdAt: new Date(2026, 10, 1, 0, 30).getTime() }];
+    openSessionsDrawer();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(document.querySelector('.sessions-group-label')?.textContent, 'Yesterday');
+  } finally {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  }
+});

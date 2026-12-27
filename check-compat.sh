@@ -46,7 +46,7 @@ while IFS= read -r f; do
     node --check "$f"
     exit 1
   fi
-done < <( { echo background.js; echo sidepanel.js; echo options.js;
+done < <( { echo background.js; echo sidepanel.js; echo options.js; echo offscreen.js;
             find lib -name '*.js' -not -path 'lib/vendor/*'; } | sort )
 echo "OK  all JS files pass node --check"
 
@@ -62,7 +62,7 @@ echo "OK  no Firefox-specific manifest keys"
 # have tripped this before on coincidental substring matches (e.g. a
 # bundled module path literal like "browser.js", not an actual browser.*
 # API call).
-if grep -rnE "browser\.[a-zA-Z]+" --include="*.js" --exclude-dir=vendor lib/ background.js sidepanel.js options.js 2>/dev/null; then
+if grep -rnE "browser\.[a-zA-Z]+" --include="*.js" --exclude-dir=vendor lib/ background.js sidepanel.js options.js offscreen.js 2>/dev/null; then
   echo "FAIL: source code uses browser.* (Firefox) APIs"
   exit 1
 fi

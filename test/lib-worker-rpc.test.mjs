@@ -141,7 +141,10 @@ test('worker error event flips the sticky flag but leaves queued state consisten
   const origWarn = console.warn;
   console.warn = (...a) => warnings.push(a.join(' '));
   try {
+    const calls = [rpc.call({ n: 2 }), rpc.call({ n: 3 })];
     for (const fn of wk._listeners.error) fn(new Error('boom'));
+    assert.ok(rpc.isIdle(), 'failed worker must release all pending calls immediately');
+    assert.deepEqual(await Promise.all(calls), [null, null]);
     assert.equal(await rpc.call({ n: 1 }), null, 'after an error event, calls resolve null');
     assert.match(warnings.join('\n'), /worker error/);
   } finally {

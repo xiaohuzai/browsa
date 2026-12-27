@@ -7,7 +7,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { promises as fs } from 'node:fs';
-import { join, dirname, relative } from 'node:path';
+import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -35,7 +35,7 @@ const out = join(ROOT, `browsa-v${version}.zip`);
 // is unzipped and the user points at the parent, the extension
 // fails to load.
 const py = `
-import os, sys, json, zipfile
+import os, sys, json, shutil, zipfile
 root, out = sys.argv[1], sys.argv[2]
 
 ALWAYS = [
@@ -97,41 +97,35 @@ for ref in referenced:
     if "*" not in ref:
         want.update(collect(ref))
 
-out_name = os.path.basename(out)
-with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+with zipfile.ZipFile(out, "w") as zf:
     for arcname in sorted(want):
-        if arcname == out_name:
-            continue
         full = os.path.join(root, arcname)
         if not os.path.isfile(full):
             continue
+        # Stable ZIP metadata regardless of checkout time, timezone or chmod.
+        info = zipfile.ZipInfo(arcname)
+        info.compress_type = zipfile.ZIP_DEFLATED
+        if hasattr(info, "compress_level"):
+            info.compress_level = 9
+        else:
+            info._compresslevel = 9  # Python < 3.13
+        info.create_system = 3
+        info.external_attr = 0o100644 << 16
         if arcname == "manifest.json":
             # CWS upload rejects a manifest containing a "key" field (the
             # store assigns its own key and ID). The repo manifest keeps it so
             # unpacked installs from Releases get a stable extension ID;
             # strip it only here.
-            data = json.loads(open(full, encoding="utf-8").read())
-            data.pop("key", None)
-            zf.writestr(arcname, json.dumps(data, indent=2, ensure_ascii=False) + "\\n")
-            continue
-        zf.write(full, arcname)
-print(out)
+            manifest.pop("key", None)
+            zf.writestr(info, json.dumps(manifest, indent=2, ensure_ascii=False) + "\\n")
+        else:
+            # WASM bundles can be tens of megabytes. Keep compression streaming.
+            with open(full, "rb") as src, zf.open(info, "w") as dest:
+                shutil.copyfileobj(src, dest)
 `;
-const r = spawnSync('python3', ['-c', py, ROOT, out], { encoding: 'utf8' });
-if (r.status !== 0) {
-  console.error('zip failed:', r.stderr);
-  process.exit(1);
-}
-console.log(r.stdout.trim());
 
-const stat = await fs.stat(out);
-console.log(`  (${stat.size.toLocaleString()} bytes)`);
-
-// Post-build assertion: the exclusion list above is a DENY-list and has leaked
-// dev material into a store package three times (screenshots, CONTEXT.md, a
-// loose PDF). Instead of trusting it, verify the artifact: no markdown / test
-// / docs / dev-preview entries, and manifest.json at the zip root.
-const verify = spawnSync('python3', ['-c', `
+// Verify before replacing a previous release, even for same-version builds.
+const verify = `
 import json, sys, zipfile
 z = zipfile.ZipFile(sys.argv[1])
 names = z.namelist()
@@ -143,16 +137,28 @@ if bad:
 if 'manifest.json' not in names:
     print('FAIL: manifest.json is not at the zip root')
     sys.exit(1)
+if z.testzip() is not None:
+    sys.exit('FAIL: ZIP entry failed CRC verification')
 m = json.loads(z.read('manifest.json'))
+if m.get('version') != sys.argv[2]:
+    sys.exit('FAIL: manifest version does not match package.json')
 if 'key' in m:
     print('FAIL: manifest still carries the CWS-forbidden "key" field')
     sys.exit(1)
 print(f'  verified: {len(names)} entries, manifest at root, no dev files')
-`, out], { encoding: 'utf8' });
-if (verify.status !== 0) {
-  console.error(verify.stdout || verify.stderr);
-  await fs.unlink(out).catch(() => {});
-  console.error('package verification failed — artifact removed');
-  process.exit(1);
+`;
+const staging = await fs.mkdtemp(join(ROOT, '.browsa-package-'));
+const archive = join(staging, 'extension.zip');
+try {
+  for (const args of [[py, ROOT, archive], [verify, archive, version]]) {
+    const result = spawnSync('python3', ['-c', ...args], { encoding: 'utf8' });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(result.stderr || result.stdout || 'Packaging failed');
+    if (result.stdout) console.log(result.stdout.trim());
+  }
+  await fs.rename(archive, out);
+  const stat = await fs.stat(out);
+  console.log(out, `(${stat.size.toLocaleString()} bytes)`);
+} finally {
+  await fs.rm(staging, { recursive: true, force: true });
 }
-console.log(verify.stdout.trim());

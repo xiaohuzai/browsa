@@ -431,7 +431,7 @@ Audited and deliberately NOT adopted: ego's `scrollToBottomUntil(condition)` pre
 - `findStreamingBlockBoundary` 用 `_isCloseFence` 字符扫描（勿回每帧 new RegExp）；开放围栏有快路（`_openFenceTail` 直绘，零 marked.parse）。
 - **处置注册表**：`disposeRenderInstancesIn(scope)` 在每次气泡/卡移除前跑；newSession/清空在 `innerHTML=''` 前跑 `disposeChartObservers()`+`disposeMolstarViewers()`（echarts 有自己的实例注册表，RO-disconnect 不够）。
 - **历史读取门控**：DONE 带 `historyLen`（mirror 一致就跳全量反序列化）；`decorateFigureRefs` 的读取门在 `delta.includes('[图')`；transcript 刷新门在 `dataset.videoSrc`；image-seen 盖章折进 persistTurnEntry 同一锁内 mutate。
-- **SW 唤醒卫生**：`chrome.tabs.onRemoved` 按需注册（syncTabPurgeListener 模式）；`restoreSiteCachesFromSession` 校验 tab 存活并清死 tab 的 sc_* 键；restore 本身懒（首个 siteCacheCtx 调用才付 get(null)）。
+- **SW 唤醒卫生**：`chrome.tabs.onRemoved` 按需注册（syncTabPurgeListener 模式）；`restoreSiteCachesFromSession` 校验 tab 存活并清死 tab 的 sc_* 键；首个 siteCacheCtx 才恢复，支持 getKeys 时仅读 sc_*，恢复期间的新推送和关页优先，避免旧快照覆盖。Tests: site-cache-registry。
 - 小项：`wantsChartVendors` 一次性门；transcript 轮询自调度 2s 退避；SSE CRLF 归一按已解码块 + pendingCR 边界携带；`splitThink` 对未变帧 memo。
 
 ### 批D/E（清理/存储布局，2026-09-30）

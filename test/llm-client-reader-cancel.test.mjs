@@ -71,3 +71,41 @@ test('openSseStream also releases the reader on normal completion (teardown is a
   // unconditional teardown doesn't throw or alter the result.
   assert.ok(cancelCalls <= 1, 'teardown must never cancel more than once');
 });
+
+test('abort from a delta stops other responses events already decoded in that chunk', async t => {
+  const { responsesStream } = await import('../lib/llm-client.js');
+  const ac = new AbortController();
+  const deltas = [];
+  const text = ['first', 'late'].map(delta =>
+    'event: response.output_text.delta\ndata: ' + JSON.stringify({ type: 'response.output_text.delta', delta }) + '\n\n'
+  ).join('');
+  t.mock.method(globalThis, 'fetch', async () => new Response(text));
+  await assert.rejects(responsesStream({
+    baseUrl: 'http://test', apiKey: '', input: 'hi', signal: ac.signal,
+    onDelta(delta) { deltas.push(delta); ac.abort('user-cancel'); },
+  }), { name: 'AbortError' });
+  assert.deepEqual(deltas, ['first']);
+});
+
+test('chat abort takes effect inside tool callbacks, inline reasoning and the final unterminated event', async t => {
+  const { chatStream } = await import('../lib/llm-client.js');
+  const delta = 'data: {"choices":[{"delta":{"content":"answer"}}]}';
+  const tool = 'event: hermes.tool.progress\ndata: {"tool":"search"}';
+  const reasoning = 'data: {"choices":[{"delta":{"reasoning_content":"thought"}}]}';
+  for (const [body, expected] of [
+    [tool + '\n\n' + delta + '\n\n', []],
+    [reasoning + '\n\n', ['<thinking>\n']],
+    [delta, ['answer']],
+  ]) {
+    const ac = new AbortController();
+    const seen = [];
+    const fetch = t.mock.method(globalThis, 'fetch', async () => new Response(body));
+    await assert.rejects(chatStream({
+      baseUrl: 'http://test', messages: [], model: 'test', signal: ac.signal, thinking: 'inline',
+      onToolProgress() { ac.abort('user-cancel'); },
+      onDelta(text) { seen.push(text); ac.abort('user-cancel'); },
+    }), { name: 'AbortError' });
+    fetch.mock.restore();
+    assert.deepEqual(seen, expected);
+  }
+});

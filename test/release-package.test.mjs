@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, copyFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, readdir, rm, writeFile, copyFile, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -45,6 +45,16 @@ test('distribution ZIP includes extension files and excludes every translated RE
     assert.equal(archive.manifest.version, '0.42.0');
     assert.equal(archive.manifest.key, undefined);
     assert.equal(archive.corrupt, null);
+    const out = join(dir, 'browsa-v0.42.0.zip');
+    const original = await readFile(out);
+    await utimes(join(dir, 'sidepanel.js'), 1000000000, 1000000000);
+    await exec(process.execPath, [join(dir, 'build/package.mjs')]);
+    assert.deepEqual(await readFile(out), original, 'checkout timestamps must not affect ZIP bytes');
+
+    await writeFile(join(dir, 'manifest.json'), JSON.stringify({ version: '0.42.1' }));
+    await assert.rejects(exec(process.execPath, [join(dir, 'build/package.mjs')]), /manifest version/);
+    assert.deepEqual(await readFile(out), original, 'failed verification must preserve the last good ZIP');
+    assert.ok(!(await readdir(dir)).some(name => name.startsWith('.browsa-package-')));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
