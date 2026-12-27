@@ -25,6 +25,7 @@ function installFakeWorker(behavior) {
     }
     addEventListener(type, fn) { this._listeners[type].push(fn); }
     postMessage(data) {
+      if (behavior === 'post-throw') throw new Error('cannot post');
       if (behavior === 'silent') return; // simulate a hung/never-responding worker
       if (behavior === 'manual') return; // test fires replies itself
       // Echo back: a fake "html" distinguishable from real KaTeX/sync output,
@@ -171,4 +172,32 @@ test('renderMathBatch: a reply whose batchId matches resolves; an unknown batchI
 
   const results = await pending;
   assert.equal(results[0]?.html, '<worker-good-0>', 'the pending batch resolves from ITS OWN reply only');
+});
+
+test('worker error and post failure immediately fall back for every pending formula batch', { timeout: 1500 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const behavior of ['manual', 'post-throw']) {
+    const getWorker = installFakeWorker(behavior);
+    const { renderMathBatch } = await freshModule();
+    const parts = Array.from({ length: 20 }, (_, i) => ({ formula: 'x' + i, displayMode: false }));
+    const batches = [renderMathBatch(parts), renderMathBatch(parts)];
+    if (behavior === 'manual') getWorker()._listeners.error[0](new Error('worker failed'));
+    for (const batch of await Promise.all(batches)) {
+      assert.equal(batch.length, parts.length);
+      assert.ok(batch.every(r => r.ok && r.html.includes('<math')));
+    }
+  }
+});
+
+test('repeated normalized formulas count once per display mode toward the worker threshold', async () => {
+  const getWorker = installFakeWorker('echo');
+  const { renderMathBatch } = await freshModule();
+  const parts = Array.from({ length: 40 }, (_, i) => ({
+    formula: i % 2 ? 'x·y' : 'x⋅y', displayMode: i % 4 < 2,
+  }));
+  const rendered = await renderMathBatch(parts);
+  assert.equal(getWorker(), null);
+  assert.equal(rendered.length, parts.length);
+  assert.notEqual(rendered[0].html, rendered[2].html);
+  rendered.forEach((r, i) => assert.equal(r.html, rendered[i % 4 < 2 ? 0 : 2].html));
 });
