@@ -7,16 +7,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const sessionStore = {};
-const removed = [];
+import { makeStorageArea } from './helpers/chrome-mock.mjs';
+
+const session = makeStorageArea({}, { clone: true });
 globalThis.chrome = {
-  storage: {
-    session: {
-      get: async () => ({ ...sessionStore }),
-      set: async (obj) => { Object.assign(sessionStore, obj); },
-      remove: async (keys) => { for (const k of [].concat(keys)) { delete sessionStore[k]; removed.push(k); } },
-    },
-  },
+  storage: { session },
   tabs: { query: async () => [] },
 };
 
@@ -39,7 +34,7 @@ test('the three site tables name exactly the same sites', () => {
 test('recordSiteMessage caches under the message table\'s field and persists to session', () => {
   recordSiteMessage({ type: 'YOUTUBE_DATA', video: { bvid: 'x' } }, 7);
   assert.deepEqual(getSiteCache(7, ''), { source: 'youtube', data: { bvid: 'x' } });
-  assert.deepEqual(sessionStore.sc_7, { source: 'youtube', data: { bvid: 'x' } }, 'SW-sleep persistence mirrors the cache');
+  assert.deepEqual(session._dump().sc_7, { source: 'youtube', data: { bvid: 'x' } }, 'SW-sleep persistence mirrors the cache');
 });
 
 test('getSiteCache: a host-matched entry wins and a stale one from another host is dropped', () => {
@@ -60,18 +55,43 @@ test('purgeTab clears the tab from every cache and from session storage', () => 
   recordSiteMessage({ type: 'BILIBILI_VIDEO', video: { bvid: 'b' } }, 11);
   purgeTab(11);
   assert.equal(getSiteCache(11, ''), null, 'in-memory entry gone');
-  assert.equal(sessionStore.sc_11, undefined, 'session copy gone');
+  assert.equal(session._dump().sc_11, undefined, 'session copy gone');
 });
 
 test('restoreSiteCachesFromSession: dead tabs are dropped, live tabs are repopulated', async () => {
   globalThis.chrome.tabs.query = async () => [{ id: 21 }];
-  sessionStore.sc_21 = { source: 'youtube', data: { restored: true } };
-  sessionStore.sc_99 = { source: 'youtube', data: { dead: true } };
-  sessionStore.sc_bad = { nope: true };
+  session._set({
+    sc_21: { source: 'youtube', data: { restored: true } },
+    sc_99: { source: 'youtube', data: { dead: true } },
+    sc_bad: { nope: true },
+  });
   await restoreSiteCachesFromSession();
   assert.deepEqual(getSiteCache(21, 'https://youtube.com/watch?v=1'), { source: 'youtube', data: { restored: true } },
     'a live tab\'s cache is restored');
   assert.equal(getSiteCache(99, ''), null, 'a closed tab\'s cache is not resurrected');
-  assert.ok(removed.includes('sc_99'), 'the dead key is removed from session storage');
-  assert.ok(removed.includes('sc_bad'), 'a malformed value is removed too');
+  assert.ok(!('sc_99' in session._dump()), 'the dead key is removed from session storage');
+  assert.ok(!('sc_bad' in session._dump()), 'a malformed value is removed too');
+});
+
+test('key-only discovery skips unrelated payloads and late restore respects a push and a tab close', async t => {
+  session._reset();
+  session._set({
+    unrelated: 'active turn',
+    sc_33: { source: 'youtube', data: { title: 'old' } },
+    sc_34: { source: 'youtube', data: { title: 'closed' } },
+    sc_35: { source: 'youtube', data: { title: 'live' } },
+  });
+  session.getKeys = async () => Object.keys(session._dump());
+  t.after(() => { delete session.getKeys; });
+  const read = t.mock.method(session, 'get');
+  t.mock.method(chrome.tabs, 'query', async () => {
+    recordSiteMessage({ type: 'YOUTUBE_DATA', video: { title: 'new' } }, 33);
+    purgeTab(34);
+    return [{ id: 33 }, { id: 34 }, { id: 35 }];
+  });
+  await restoreSiteCachesFromSession();
+  assert.deepEqual(read.mock.calls.map(call => call.arguments[0]), [['sc_33', 'sc_34', 'sc_35']]);
+  assert.equal(getSiteCache(33).data.title, 'new');
+  assert.equal(getSiteCache(34), null);
+  assert.equal(getSiteCache(35).data.title, 'live');
 });

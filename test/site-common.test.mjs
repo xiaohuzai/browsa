@@ -138,3 +138,13 @@ test('fetchImagesAsJpegDataUrls returns [] outside a browser context', async () 
   assert.deepEqual(await siteCommon.fetchImagesAsJpegDataUrls([], 4), [], 'empty input → []');
   assert.deepEqual(await siteCommon.fetchImagesAsJpegDataUrls('not-a-list', 4), [], 'non-list → []');
 });
+
+test('repeated photo slots share work within the capped list only', async () => {
+  const urls = ['https://p/a', 'https://p/a', 'https://p/b'];
+  const fetched = await withPageStubs({ okUrls: urls }, async () => {
+    const out = await siteCommon.fetchImagesAsJpegDataUrls(urls, 2);
+    assert.equal(out.length, 2);
+    assert.equal(out[0], out[1]);
+  });
+  assert.deepEqual(fetched, [urls[0]]);
+});
